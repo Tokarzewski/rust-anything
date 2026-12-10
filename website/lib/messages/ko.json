@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "앱 전체를 한 조각씩 Rust로 다시 작성하세요",
-    "description": "앱을 한 조각씩 Rust로 다시 작성하고, 매 단계마다 원본과 대조해 검증합니다. TypeScript/JavaScript, Python, C, Go, Ruby, Java, PHP, C#으로 작성된 CLI, 서버, 라이브러리를 지원합니다."
+    "description": "앱을 한 조각씩 Rust로 다시 작성하고, 매 단계마다 원본과 대조해 검증합니다. TypeScript/JavaScript, Python, C, Go, Ruby, Java, Kotlin, PHP, PowerShell, C#으로 작성된 CLI, 서버, 라이브러리를 지원합니다."
   },
   "ui": {
     "docs": "문서",
@@ -17,8 +17,8 @@
     "closeMenu": "메뉴 닫기",
     "menu": "메뉴",
     "language": "언어",
-    "home": "rust-anything 홈",
-    "github": "GitHub의 rust-anything",
+    "home": "Rust Anything 홈",
+    "github": "GitHub의 Rust Anything",
     "onThisPage": "이 페이지의 내용",
     "editPage": "GitHub에서 이 페이지 편집",
     "previous": "이전",
@@ -41,6 +41,7 @@
     "issues": "이슈",
     "status": "현황",
     "sponsor": "후원",
+    "footerBrand": "브랜드",
     "madeBy": "제작"
   },
   "nav": {
@@ -117,7 +118,7 @@
       {
         "v": "32",
         "unit": "x",
-        "k": "문자열 50,000개에서 Fuse.js 쿼리당 검색 속도, Apple M4"
+        "k": "문자열 50,000개에서 Fuse.js 쿼리당 검색 속도, Apple M4, 10코어"
       },
       {
         "v": "3.5",
@@ -130,13 +131,13 @@
         "k": "순수 Rust 바이너리에서 일치하는 json-server HTTP 케이스"
       },
       {
-        "v": "8",
+        "v": "10",
         "unit": "",
-        "k": "언어: 검증된 유닛 포팅이 있는 6개, 앱 전체용 PHP와 C#"
+        "k": "languages: eight with verified ports, Kotlin and PowerShell tested end to end"
       }
     ],
     "installTitle": "설치",
-    "installDesc": "CLI를 설치한 다음 MCP 서버와 워크플로 스킬을 Claude Code, Codex, Cursor, Gemini CLI에 등록하세요.",
+    "installDesc": "CLI를 설치한 다음 MCP 서버와 워크플로 스킬을 Claude Code, Codex, Cursor, Gemini CLI, OpenCode에 등록하세요.",
     "installNote": "macOS, Linux, Windows용 사전 빌드 바이너리는 각 [GitHub 릴리스]({releases})에 있습니다.",
     "agentPrompt": "rust-anything을 설치해 주세요: `cargo install rust-anything`을 실행한 다음 `rust-anything setup`을 실행하세요.",
     "agentRestart": "언제 다시 시작하면 되는지 알려 주세요.",
@@ -207,14 +208,14 @@
         "href": "/docs/real-world/fuse-js",
         "kind": "Fuse.js · 문자열 목록 검색",
         "big": "32x",
-        "text": "문자열 50,000개에서 쿼리당 더 빠릅니다(91.2 ms → 2.8 ms, Apple M4). 기록된 케이스 3,414/3,414개가 일치하며, 검색 360회에서 Fuse와 바이트 단위로 동일한 결과를 냅니다.",
+        "text": "문자열 50,000개에서 쿼리당 더 빠릅니다(91.2 ms → 2.8 ms, Apple M4, 10코어). 기록된 케이스 3,414/3,414개가 일치하며, 검색 360회에서 Fuse와 바이트 단위로 동일한 결과를 냅니다.",
         "rows": [
           {
-            "k": "문자열 10,000개",
+            "k": "문자열 10,000개, 모든 코어",
             "v": "27 to 30x"
           },
           {
-            "k": "문자열 1,000개",
+            "k": "문자열 1,000개, 모든 코어",
             "v": "18x"
           },
           {
@@ -236,11 +237,11 @@
             "slow": true
           },
           {
-            "k": "배치, parse x100,000",
+            "k": "배치, parse x100,000, 모든 코어",
             "v": "18x"
           },
           {
-            "k": "배치, format x100,000",
+            "k": "배치, format x100,000, 모든 코어",
             "v": "0.8x",
             "slow": true
           }
@@ -258,7 +259,7 @@
     "benchPostRow": "POST /comments, 연결 10개",
     "benchNote": "차이가 작은 경우: 연결 하나로 게시물 10,000개 전체 목록을 읽을 때(1.2x)와 큰 데이터베이스에 쓸 때(1.1 to 1.2x)입니다. 두 경우 모두 쓰기마다 파일 전체를 다시 쓰기 때문입니다. [전체 표](/docs/real-world/json-server)",
     "langsTitle": "언어",
-    "langsDesc": "언어는 저장소에서 자동으로 감지됩니다. C를 제외한 모든 언어는 배치도 지원합니다. 항목이 경계를 한 번만 넘고 Rust 안에 머물며 모든 코어에서 처리됩니다.",
+    "langsDesc": "언어는 저장소에서 자동으로 감지됩니다. C, PHP, C#, PowerShell을 제외한 모든 언어는 배치도 지원합니다. 항목이 경계를 한 번만 넘고 Rust 안에 머물며 모든 코어에서 처리됩니다.",
     "verified": "검증됨",
     "wholeApps": "앱 전체",
     "langMeta": {
@@ -267,13 +268,15 @@
       "c": "extern \"C\". glibc 파사드: 1,859/1,859",
       "go": "cgo와 바이너리 와이어. Go path: 2,642/2,642",
       "ruby": "magnus. shellwords: 1,617/1,617",
-      "java": "JNI와 바이너리 와이어. JDK 파사드: 4,492/4,492",
-      "php": "앱 전체 기록과 재생, 유닛 브리지는 다음 단계",
-      "csharp": "앱 전체 기록과 재생, 유닛 브리지는 다음 단계"
+      "java": "JNI와 바이너리 와이어. JDK 파사드: 4,492/4,492"
     },
     "sponsorsTitle": "후원사",
     "sponsorsDesc": "rust-anything은 무료 오픈 소스입니다. 작업에 도움이 된다면 후원을 고려해 주세요. 여러분의 후원이 개발을 이어 가게 합니다.",
     "companySponsor": "기업 후원사",
+    "partner": "파트너",
+    "domainSponsor": "도메인 후원사",
+    "peopleSponsors": "개인 후원자",
+    "buyCoffee": "커피 한 잔 사주기",
     "becomeSponsor": "후원하기"
   }
 }

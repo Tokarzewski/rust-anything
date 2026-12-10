@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "アプリ全体を一つずつ Rust で書き直す",
-    "description": "アプリを一つずつ Rust で書き直し、すべての段階で元の実装と照合します。TypeScript/JavaScript、Python、C、Go、Ruby、Java、PHP、C# の CLI、サーバー、ライブラリに対応。"
+    "description": "アプリを一つずつ Rust で書き直し、すべての段階で元の実装と照合します。TypeScript/JavaScript、Python、C、Go、Ruby、Java、Kotlin、PHP、PowerShell、C# の CLI、サーバー、ライブラリに対応。"
   },
   "ui": {
     "docs": "ドキュメント",
@@ -17,8 +17,8 @@
     "closeMenu": "メニューを閉じる",
     "menu": "メニュー",
     "language": "言語",
-    "home": "rust-anything ホーム",
-    "github": "GitHub の rust-anything",
+    "home": "Rust Anything ホーム",
+    "github": "GitHub の Rust Anything",
     "onThisPage": "このページの内容",
     "editPage": "GitHub でこのページを編集",
     "previous": "前へ",
@@ -41,6 +41,7 @@
     "issues": "Issues",
     "status": "ステータス",
     "sponsor": "スポンサー",
+    "footerBrand": "ブランド",
     "madeBy": "作者"
   },
   "nav": {
@@ -104,7 +105,7 @@
   "hero": {
     "title1": "アプリを Rust で書き直す。",
     "title2": "同じ挙動であることを証明する。",
-    "sub": "rust-anything はコードの挙動を記録し、記録したすべてのケースを Rust の移植版に対してリプレイします。Rust を書くのはエージェントです。出力が一致するまで何も出荷されません。",
+    "sub": "Rust Anything はコードの挙動を記録し、記録したすべてのケースを Rust の移植版に対してリプレイします。Rust を書くのはエージェントです。出力が一致するまで何も出荷されません。",
     "cta": "クイックスタートを読む",
     "source": "GitHub のソースコード",
     "sourceLanguage": "移植元の言語",
@@ -117,7 +118,7 @@
       {
         "v": "32",
         "unit": "x",
-        "k": "50,000 文字列に対する Fuse.js の 1 クエリあたりの検索、Apple M4"
+        "k": "50,000 文字列に対する Fuse.js の 1 クエリあたりの検索、Apple M4、10 コア"
       },
       {
         "v": "3.5",
@@ -130,18 +131,18 @@
         "k": "純粋な Rust バイナリで一致した json-server の HTTP ケース"
       },
       {
-        "v": "8",
+        "v": "10",
         "unit": "",
-        "k": "言語: 6 つは検証済みのユニット移植、PHP と C# はアプリ全体に対応"
+        "k": "languages: eight with verified ports, Kotlin and PowerShell tested end to end"
       }
     ],
     "installTitle": "インストール",
-    "installDesc": "CLI をインストールし、MCP サーバーとワークフロースキルを Claude Code、Codex、Cursor、Gemini CLI に登録します。",
+    "installDesc": "CLI をインストールし、MCP サーバーとワークフロースキルを Claude Code、Codex、Cursor、Gemini CLI、OpenCode に登録します。",
     "installNote": "macOS、Linux、Windows 向けのビルド済みバイナリは各 [GitHub リリース]({releases}) にあります。",
-    "agentPrompt": "rust-anything をインストールして: `cargo install rust-anything` を実行し、次に `rust-anything setup` を実行してください。",
+    "agentPrompt": "Rust Anything をインストールして: `cargo install rust-anything` を実行し、次に `rust-anything setup` を実行してください。",
     "agentRestart": "再起動が必要なタイミングを教えてください。",
     "loopTitle": "移植はこうして完了する",
-    "loopDesc": "元の実装が常に正解の基準です。rust-anything はコードを翻訳しません。エージェントが推測できない情報と、移植の完了を判定するゲートを提供します。",
+    "loopDesc": "元の実装が常に正解の基準です。Rust Anything はコードを翻訳しません。エージェントが推測できない情報と、移植の完了を判定するゲートを提供します。",
     "steps": [
       {
         "title": "記録",
@@ -207,14 +208,14 @@
         "href": "/docs/real-world/fuse-js",
         "kind": "Fuse.js · 文字列リスト検索",
         "big": "32x",
-        "text": "50,000 文字列で 1 クエリあたり高速化（91.2 ms → 2.8 ms、Apple M4）。3,414/3,414 件の記録ケースが一致し、360 回の検索で結果が Fuse とバイト単位で同一。",
+        "text": "50,000 文字列で 1 クエリあたり高速化（91.2 ms → 2.8 ms、Apple M4、10 コア）。3,414/3,414 件の記録ケースが一致し、360 回の検索で結果が Fuse とバイト単位で同一。",
         "rows": [
           {
-            "k": "10,000 文字列",
+            "k": "10,000 文字列、全コア",
             "v": "27 to 30x"
           },
           {
-            "k": "1,000 文字列",
+            "k": "1,000 文字列、全コア",
             "v": "18x"
           },
           {
@@ -236,11 +237,11 @@
             "slow": true
           },
           {
-            "k": "バッチ、parse x100,000",
+            "k": "バッチ、parse x100,000、全コア",
             "v": "18x"
           },
           {
-            "k": "バッチ、format x100,000",
+            "k": "バッチ、format x100,000、全コア",
             "v": "0.8x",
             "slow": true
           }
@@ -258,7 +259,7 @@
     "benchPostRow": "POST /comments、10 接続",
     "benchNote": "差が小さいケース: 1 接続で 10,000 件の投稿リスト全体を読む場合（1.2x）と、大きなデータベースへの書き込み（1.1 から 1.2x）です。どちらも書き込みのたびにファイル全体を書き直すためです。[完全な表](/docs/real-world/json-server)",
     "langsTitle": "対応言語",
-    "langsDesc": "言語はリポジトリから検出されます。C 以外のすべての言語でバッチも使えます: 要素は一度だけ境界を越えて Rust 側に留まり、全コアで処理されます。",
+    "langsDesc": "言語はリポジトリから検出されます。C、PHP、C#、PowerShell 以外のすべての言語でバッチも使えます: 要素は一度だけ境界を越えて Rust 側に留まり、全コアで処理されます。",
     "verified": "検証済み",
     "wholeApps": "アプリ全体",
     "langMeta": {
@@ -267,13 +268,15 @@
       "c": "extern \"C\"。glibc ファサード: 1,859/1,859",
       "go": "cgo とバイナリワイヤ。Go path: 2,642/2,642",
       "ruby": "magnus。shellwords: 1,617/1,617",
-      "java": "JNI とバイナリワイヤ。JDK ファサード: 4,492/4,492",
-      "php": "アプリ全体の記録とリプレイ。ユニットのブリッジは次に対応予定",
-      "csharp": "アプリ全体の記録とリプレイ。ユニットのブリッジは次に対応予定"
+      "java": "JNI とバイナリワイヤ。JDK ファサード: 4,492/4,492"
     },
     "sponsorsTitle": "スポンサー",
-    "sponsorsDesc": "rust-anything は無料のオープンソースです。お役に立ちましたら、ぜひスポンサーをご検討ください。皆様のご支援が開発を支えます。",
+    "sponsorsDesc": "Rust Anything は無料のオープンソースです。お役に立ちましたら、ぜひスポンサーをご検討ください。皆様のご支援が開発を支えます。",
     "companySponsor": "企業スポンサー",
+    "partner": "パートナー",
+    "domainSponsor": "ドメインスポンサー",
+    "peopleSponsors": "個人スポンサー",
+    "buyCoffee": "コーヒーをおごる",
     "becomeSponsor": "スポンサーになる"
   }
 }

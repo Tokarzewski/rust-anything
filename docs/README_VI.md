@@ -1,209 +1,47 @@
 <p align="center">
-  <img src="assets/logo.png" width="160" height="160" alt="The rust-anything crab">
+  <a href="https://rustanything.ai/">
+    <img src="assets/logo.png" width="140" height="140" alt="The Rust Anything crab">
+  </a>
 </p>
 
-<h1 align="center">rust-anything</h1>
+<h1 align="center">Rust Anything</h1>
 
-<p align="center"><sub><a href="../README.md">English</a> · <a href="README_TR.md">Türkçe</a> · <a href="README_UK.md">Українська</a> · <a href="README_ZH.md">简体中文</a> · <a href="README_ZH-TW.md">繁體中文</a> · <a href="README_DE.md">Deutsch</a> · <a href="README_FR.md">Français</a> · <a href="README_RU.md">Русский</a> · <a href="README_JA.md">日本語</a> · <a href="README_KO.md">한국어</a> · <a href="README_AZ.md">Azərbaycanca</a> · <a href="README_UZ.md">Oʻzbekcha</a> · <a href="README_KK.md">Қазақша</a> · <a href="README_KY.md">Кыргызча</a> · <a href="README_TK.md">Türkmençe</a> · <a href="README_TT.md">Татарча</a> · <a href="README_UG.md">ئۇيغۇرچە</a> · <a href="README_PT.md">Português</a> · Tiếng Việt</sub></p>
+<p align="center">
+<a href="https://crates.io/crates/rust-anything"><img src="https://img.shields.io/crates/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=crates.io" alt="crates.io version"></a>
+<a href="https://www.npmjs.com/package/rust-anything"><img src="https://img.shields.io/npm/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=npm" alt="npm version"></a>
+<a href="https://github.com/erkamyaman/rust-anything/stargazers"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="GitHub stars"></a>
+<a href="https://discord.gg/FXhUEA8eBR"><img src="https://img.shields.io/badge/discord-join-111111?style=flat&colorA=111111&colorB=b34a1a" alt="Discord"></a>
+<a href="https://github.com/erkamyaman/rust-anything#license"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=b34a1a" alt="MIT license"></a><br>
+<a href="https://rustanything.ai/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Frustanything.ai%2Fbadge-downloads.json&style=flat" alt="Total downloads, crates.io and npm"></a>
+</p>
+
+<p align="center">
+Viết lại ứng dụng bằng Rust, và chứng minh nó vẫn hoạt động y như cũ.
+</p>
+
+<p align="center">
+<a href="https://trendshift.io/repositories/363468" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/363468/daily?language=Rust" alt="erkamyaman/rust-anything: #1 Rust repository of the day on Trendshift" width="250" height="55"/></a>
+<a href="https://trendshift.io/repositories/363468" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/363468/weekly?language=Rust" alt="erkamyaman/rust-anything: #1 Rust repository of the week on Trendshift" width="250" height="55"/></a>
+</p>
+
+<p align="center"><b>Tài liệu:</b> <a href="https://rustanything.ai/vi">https://rustanything.ai/vi</a></p>
+
+<p align="center"><a href="translations.md">🌐 Ngôn ngữ khác</a></p>
+
+<p align="center">Đang chuyển một codebase sang Rust? Tôi cung cấp dịch vụ tư vấn chuyển đổi sang Rust: <a href="mailto:hello@rustanything.ai">hello@rustanything.ai</a></p>
+
 <p align="center"><sub>Bản dịch này do cộng đồng duy trì và có thể chậm hơn <a href="../README.md">README tiếng Anh</a>.</sub></p>
-
-<p align="center"><b>Viết lại ứng dụng bằng Rust, và chứng minh nó vẫn hoạt động y như cũ.</b><br>
-Công cụ không tự dịch code: agent lập trình của bạn (hoặc chính bạn) viết Rust, còn rust-anything kiểm tra nó với bản gốc.</p>
-
-<p align="center">
-  <img src="https://img.shields.io/github/languages/top/erkamyaman/rust-anything?logo=rust&label=Rust&color=CE422B" alt="Rust share of the code">
-  <img src="https://img.shields.io/badge/macOS%20·%20Linux%20·%20Windows-native-2563EB" alt="Native binaries for macOS, Linux and Windows">
-  <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-555" alt="MIT license"></a>
-  <a href="https://crates.io/crates/rust-anything"><img src="https://img.shields.io/crates/v/rust-anything?color=E2862A&label=crates.io" alt="crates.io version"></a>
-  <a href="https://www.npmjs.com/package/rust-anything"><img src="https://img.shields.io/npm/v/rust-anything?color=E2862A&label=npm" alt="npm version"></a>
-  <br>
-  <a href="https://coderabbit.link/erkamyaman"><img src="https://img.shields.io/coderabbit/prs/github/erkamyaman/rust-anything?labelColor=171717&color=FF570A&label=Reviewed+by+CodeRabbit" alt="Pull requests reviewed by CodeRabbit"></a>
-  <a href="https://github.com/rust-unofficial/awesome-rust#development-tools"><img src="https://awesome.re/mentioned-badge.svg" alt="Mentioned in Awesome Rust"></a>
-  <a href="https://github.com/AIshihzong/awesome-reverse-engineer-anything"><img src="https://img.shields.io/badge/Featured%20in-Awesome%20REA-f0b429" alt="Featured in Awesome REA"></a>
-  <a href="https://github.com/erkamyaman/rust-anything"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=social" alt="GitHub stars"></a>
-</p>
-
-<p align="center"><a href="https://github.com/erkamyaman/rust-anything/discussions/127"><img src="https://img.shields.io/badge/Join%20the%20discussion-6E40C9?style=for-the-badge&logo=github&logoColor=white" alt="Join the discussion"></a></p>
-
-<p align="center"><a href="https://trendshift.io/repositories/363468" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/363468/daily?language=Rust" alt="erkamyaman/rust-anything: #1 Rust repository of the day on Trendshift" width="250" height="55"/></a></p>
-
-<p align="center"><b><a href="#quick-start">Bắt đầu nhanh</a></b> · <a href="https://github.com/erkamyaman/rust-anything/releases">Releases</a> · <a href="#quick-start">Claude Code plugin</a> · <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=rust-anything">MCP Registry</a> · <a href="real-world.md">Các bản port thực tế</a> · <a href="faq.md#faq">FAQ</a><br>
-<sub><a href="#languages">Ngôn ngữ</a> · <a href="how-it-works.md#how-it-works">Cách hoạt động</a> · <a href="whole-apps.md#port-a-whole-app">Chuyển cả ứng dụng</a> · <a href="../LICENSE">MIT</a></sub><br>
-Làm tại Thổ Nhĩ Kỳ 🇹🇷 bởi <a href="https://github.com/erkamyaman">erKam Yaman</a> · <a href="../LICENSE">MIT</a> · <a href="https://github.com/sponsors/erkamyaman">❤️ Tài trợ cho tôi</a> · Được tài trợ bởi <a href="https://coderabbit.link/erkamyaman"><img src="assets/brands/coderabbit.png" width="22" height="22" align="absmiddle" alt=""> <b>CodeRabbit</b></a></p>
-
-<p align="center">Mới trong 2.0: <a href="real-world.md#prettier">Prettier đã được port sang Rust</a>. Nhanh hơn 19x · 15,861 trên 17,224 lần chạy đã ghi chạy hoàn toàn bằng Rust · tất cả giống từng byte</p>
-
-<p align="center">
-  <img src="assets/prettier.gif" alt="Prettier và bản port Rust định dạng cùng 59 file thực tế, mỗi file một tiến trình: Prettier mất 3.63 s, bản port Rust mất 0.20 s, đầu ra giống nhau đến từng byte." width="820">
-  <br>
-  <sub>Prettier so với bản port Rust trên 59 file thực tế lấy từ ms, Fuse.js và json-server (Apple M4). Đầu ra giống nhau đến từng byte. <a href="real-world.md#prettier">Cách đo</a>.</sub>
-</p>
-
-<p align="center"><sub>PHP và C#: hiện hỗ trợ ghi, phát lại và front door; port từng đơn vị sẽ có tiếp theo.</sub></p>
-
-<table>
-  <tr>
-    <td width="25%" valign="top">
-      <b>Ghi lại (Record)</b><br>
-      <code>record</code> chạy chương trình gốc với các ca biên do công cụ tạo ra, các semantic trap và input của bạn. Công cụ lưu lại giá trị trả về hoặc lỗi của từng ca.
-    </td>
-    <td width="25%" valign="top">
-      <b>Cầu nối (Port)</b><br>
-      <code>bridge</code> tạo crate Rust và lớp bọc để các phần khác tiếp tục gọi API cũ. Phần Rust do bạn hoặc coding agent viết.
-    </td>
-    <td width="25%" valign="top">
-      <b>Kiểm tra (Check)</b><br>
-      <code>diff</code> chạy lại toàn bộ ca đã ghi trên bản Rust. Chỉ phát hành khi mọi kết quả đều khớp và <code>gate</code> đạt.
-    </td>
-    <td width="25%" valign="top">
-      <b>Nâng cấp (Lift)</b><br>
-      Khi replay khớp hết mà không cần fallback, và mọi unit đều qua gate, <code>app lift</code> chuyển ứng dụng thành app Rust thuần. Code gốc vẫn nguyên vẹn.
-    </td>
-  </tr>
-</table>
-
-**Viết lại toàn bộ ứng dụng bằng Rust, từng phần một.** rust-anything ghi lại cách ứng dụng Node.js (TypeScript/JavaScript), Python, C, Go, Ruby hoặc Java hoạt động. Sau đó, công cụ đối chiếu từng phần Rust với bản ghi trước khi chuyển sang phần tiếp theo, cho đến khi ứng dụng chạy hoàn toàn bằng Rust. Dùng được cho CLI, HTTP server và thư viện. Rust do coding agent hoặc bạn viết. Công cụ chỉ kiểm tra được những gì có trong bản ghi; xem thêm [Những gì công cụ không kiểm tra được](how-it-works.md#what-it-cant-catch). Có thể chuyển cả công cụ và server, hoặc chỉ phần chạy chậm, từng hot path một:
-
-| Dự án thực tế, đầu ra giống bản gốc | Bản gốc | Với rust-anything |
-| --- | ---: | ---: |
-| [Prettier](real-world.md#prettier) 3.6.2, 2,360 file JS/TS từ dòng lệnh | 128.6 s | **6.9 s: nhanh hơn 19x** |
-| Prettier, 6,305 file Markdown từ dòng lệnh | 352 s | **22.5 s: nhanh hơn 15.6x** |
-| [json-server](real-world.md#json-server), cả một Node server: bộ nhớ khi rảnh | 74 MB | **3.5 MB**, một binary 5.3 MB |
-| json-server, từ lúc khởi động đến phản hồi đầu tiên | 79 đến 85 ms | **8 đến 10 ms** |
-| Tìm kiếm [Fuse.js](real-world.md#fusejs) trên 50,000 chuỗi, mỗi truy vấn | 91.2 ms | **2.8 ms: nhanh hơn 32x** |
-
-Prettier: 15,861 trong 17,224 lần chạy đã ghi được định dạng hoàn toàn bằng Rust trên 10 ngôn ngữ (JavaScript, TypeScript, JSX, JSON, GraphQL, YAML, Markdown, CSS, SCSS, Less), và cả 17,224 lần đều khớp với Prettier đến từng byte, vì phần nào chưa port sẽ fallback về Prettier. json-server: 514/514 ca HTTP đã ghi khớp trên một binary Rust thuần. Đo trên Apple M4, mỗi phép đo chạy hai lần, mọi đầu ra đều được so sánh trước khi đo thời gian ([chi tiết](real-world.md)). Gọi Rust riêng cho từng hàm nhỏ thường còn *chậm hơn* JIT; rust-anything tìm vòng lặp đáng chuyển rồi đưa vòng lặp đó sang Rust.
-
-<p align="center">
-  <img src="assets/json-server.gif" alt="json-server dưới dạng Node server và dưới dạng một binary Rust: bộ nhớ khi rảnh 74 MB và 3.5 MB, từ khởi động đến phản hồi đầu tiên 79 đến 85 ms và 8 đến 10 ms, 514 trên 514 ca HTTP đã ghi đều khớp." width="820">
-  <br>
-  <sub>json-server, cả một Node server, được lift thành binary Rust thuần (Apple M4). <a href="real-world.md#json-server">Cách đo</a>.</sub>
-</p>
-
-> rust-anything là dự án độc lập, không liên kết với Rust Project hay Rust Foundation, cũng không được hai tổ chức này bảo trợ. "Rust" là nhãn hiệu của Rust Foundation.
-
-> [!WARNING]
-> `record` và `app record` chạy code gốc trên nhiều input tự tạo, gọi từng hàm hoặc cả ứng dụng. `app record` chạy mỗi ca hai lần. `diff`, `gate` và `app replay` chạy lại các ca đó trên bản port hoặc bản gốc. Nếu code ghi file, truy cập DB hay gọi mạng, những thao tác đó sẽ chạy lại theo từng ca. Hãy chạy trên bản sao của project, dùng test DB và đừng để thông tin xác thực thật trong biến môi trường.
-
-<h2 id="quick-start">Bắt đầu nhanh</h2>
-
-Dán đoạn này vào Claude Code, Codex, Cursor, Gemini CLI hoặc OpenCode để agent tự cài:
-
-```text
-Install rust-anything: run `cargo install rust-anything`, then `rust-anything setup`.
-Tell me when to restart you.
-```
-
-Hoặc tự tay cài:
-
-```sh
-cargo install rust-anything   # from crates.io
-rust-anything setup           # registers it with Claude Code, Codex, Cursor, Gemini CLI và OpenCode
-```
-
-Chưa có bộ công cụ Rust? Tải binary dựng sẵn cho macOS, Linux hoặc Windows ở mục [GitHub release](https://github.com/erkamyaman/rust-anything/releases). Với project JavaScript, chạy `npm install -g rust-anything` để cài binary đó.
-
-Trong Claude Code, bạn cũng có thể cài dưới dạng plugin. Plugin gồm MCP server và skill; cần thêm CLI ở trên vào `PATH` trước:
-
-```text
-/plugin install rust-anything --marketplace erkamyaman/rust-anything
-```
-
-`setup` thêm MCP server cho từng agent tìm thấy, rồi cài workflow skill vào đúng thư mục agent đọc skill. Lệnh này giữ nguyên các cấu hình khác. Có thể chạy lại; dùng `--remove` để gỡ.
-
-Sau đó, bạn có thể yêu cầu agent:
-
-- *"Dùng rust-anything viết lại CLI này bằng Rust từ đầu đến cuối, rồi chứng minh nó chạy như bản cũ."*
-- *"Tìm nguyên nhân chỗ search chạy chậm bằng rust-anything, rồi chuyển vòng lặp nóng sang Rust."*
-- *"Lập kế hoạch chuyển `src/parser/` sang Rust bằng rust-anything. Bắt đầu với unit đầu tiên và kiểm tra kết quả."*
-- *"Benchmark bản port Rust trong `rust/text-rs` với bản gốc rồi cho tôi biết có nên phát hành không."*
-
-<h3 id="works-with">Tương thích</h3>
-
-| Agent | Thành phần `rust-anything setup` cài |
-| --- | --- |
-| Claude Code | MCP server in `~/.claude.json`, skill in `~/.claude/skills/` |
-| Codex | MCP server in `~/.codex/config.toml`, skill in `~/.codex/skills/` |
-| Cursor | MCP server in `~/.cursor/mcp.json` |
-| Gemini CLI | MCP server in `~/.gemini/settings.json` |
-| OpenCode | MCP server in `~/.config/opencode/opencode.json` (`mcp.servers`), skill in `~/.config/opencode/skills/` |
-| các MCP client khác | tự thêm `rust-anything mcp` làm stdio server (xem [Install](install.md#install)) |
-
-Trước khi sửa file có sẵn, `setup` lưu một bản sao cạnh file đó (`<file>.rust-anything.bak`).
-
-Để tự cấu hình OpenCode, hãy đặt server vào `~/.config/opencode/opencode.json` (`command` là toàn bộ argv) và chép [`skills/rust-anything/`](../skills/rust-anything) vào `~/.config/opencode/skills/rust-anything/`:
-
-```json
-{
-  "mcp": {
-    "servers": {
-      "rust-anything": { "type": "local", "command": ["rust-anything", "mcp"] }
-    }
-  }
-}
-```
-
-Hoặc tự chạy từng bước:
-
-```sh
-rust-anything profile . -- node bench.mjs              # what is hot, and who calls it
-rust-anything bridge . src/fuzzy.ts --batch fuzzyScore:text
-# write src/port.rs (or let your agent), then:
-rust-anything record rust/fuzzy-rs && rust-anything build rust/fuzzy-rs
-rust-anything diff rust/fuzzy-rs                       # every recorded case must match
-rust-anything bench rust/fuzzy-rs                      # faster? the verdict says
-rust-anything gate rust/fuzzy-rs                       # done means this passes
-```
-
-rust-anything không tự dịch code: bạn hoặc coding agent (Claude Code, Codex, Cursor, OpenCode, ...) sẽ viết phần Rust. rust-anything cung cấp những gì agent khó đoán chính xác: thời gian tiêu tốn ở đâu, nên chuyển phần nào trước và theo thứ tự nào, một cầu nối để phần code còn lại gọi Rust mà không phải đổi API, hành vi chính xác mà bản port phải khớp, một cách phát hành an toàn và một gate cho biết khi nào bản port hoàn tất.
-
-Đầu ra giống nhau là chưa đủ. Hãy ghi lại cả những gì ứng dụng gửi đi, và một bản viết lại gửi mail hai lần sẽ bị đánh trượt:
-
-<p align="center">
-  <img src="assets/effects.gif" alt="app record với --effects smtp ghi lại một email chào mừng cho mỗi lượt đăng ký; app replay trên một bản viết lại in ra cùng đầu ra nhưng gửi mail hai lần báo 0/2 ca đạt, trượt ở phần effects, và báo cáo hiển thị email bị gửi thừa." width="820">
-  <br>
-  <sub>Một lần chạy thật của <code>app record --effects</code> và <code>app replay</code>. Xem <a href="whole-apps.md#side-effects-email-webhooks-and-databases">Side effects</a>.</sub>
-</p>
-
-<h2 id="languages">Ngôn ngữ</h2>
-
-| Ngôn ngữ | Đơn vị | Cầu nối | Ghi và chạy lại bằng |
-| --- | --- | --- | --- |
-| TypeScript/JavaScript | thư mục hoặc tệp | napi-rs hoặc wasm-bindgen, dùng wire nhị phân do công cụ tạo; hỗ trợ class và async | Node, chạy trực tiếp mã nguồn `.ts` |
-| Python | package hoặc module | PyO3 (abi3), chuyển đổi trực tiếp, giữ nguyên kiểu exception | Python, import trực tiếp code gốc |
-| C | tệp `.c` | hàm `extern "C"` giữ nguyên tên gốc, kèm header | code gốc được biên dịch thành shared library, gọi qua ctypes; mỗi ca chạy trong một fork |
-| Go | package | lời gọi cgo có kiểu rõ ràng, dùng wire nhị phân do công cụ tạo; nằm trong package giữ nguyên API | Go driver do công cụ tạo, build thành module riêng |
-| Ruby | tệp hoặc thư mục chứa các module có function | extension magnus nằm trong các module gốc | Ruby driver do công cụ tạo |
-| Java | package chứa các hàm `public static` | JNI có kiểu rõ ràng, dùng wire nhị phân do công cụ tạo; wrapper class giữ nguyên method gốc | reflection driver do công cụ tạo |
-| PHP | thư mục chứa function và method `public static` | sắp tới: PHP FFI dựa trên C ABI | có thể chạy với cả ứng dụng ngay hôm nay: `app record`, `app replay` và front door cho CLI lẫn server (`php -S`) |
-| C# | thư mục chứa các method `public static` | sắp tới: P/Invoke dựa trên C ABI | có thể chạy với cả ứng dụng ngay hôm nay: `app record`, `app replay` và front door cho CLI lẫn server ASP.NET (`dotnet <app>.dll`) |
-
-Mọi ngôn ngữ trừ C đều có thêm batch class (`--batch`): dữ liệu chỉ qua cầu nối một lần rồi nằm trong Rust, mỗi lần gọi sẽ xử lý cả lô trên mọi core.
-
-Công cụ nhận diện ngôn ngữ qua repo dựa trên các file như `go.mod`, `pom.xml`, `.csproj`, `.sln`, `pyproject.toml`, `Gemfile`, `composer.json`, `package.json` hoặc phần mở rộng xuất hiện nhiều nhất. Muốn chỉ định ngôn ngữ, dùng `--lang`. Kiểu dữ liệu được đọc từ source: type của TypeScript, type hint của Python, chữ ký hàm của C, Go, Java và C#, YARD tag của Ruby, type và phpdoc của PHP. Tham số không khai báo kiểu nhưng được dùng như số sẽ được suy luận là kiểu số.
-
-Với PHP, `analyze` lập kế hoạch chuyển app PHP, gồm package Composer và PSR-4 autoloading, các rủi ro như so sánh lỏng lẻo hay tràn số nguyên thành float, và ánh xạ package Composer sang crate. Hiện có thể ghi lại, replay và đặt Rust front door trước CLI hoặc server PHP. Bước tiếp theo là chuyển từng unit sang Rust qua PHP FFI ([issue #2](https://github.com/erkamyaman/rust-anything/issues/2)).
-
-C# cũng hoạt động theo cách tương tự. `analyze` đọc project `.csproj` và package NuGet, ánh xạ package sang crate, phân giải `using` thành thư mục rồi cảnh báo về các điểm riêng của C# như `decimal`, `dynamic`, deferred query của LINQ, `Task`, `lock` và reflection. Hiện có thể ghi lại, replay và đặt Rust front door trước CLI C# hoặc server ASP.NET. Tiếp theo là chuyển các unit qua P/Invoke.
-
-<h2 id="learn-more">Đọc thêm</h2>
-
-- [Cách hoạt động](how-it-works.md): quy trình, cách `bridge` và `analyze` đưa ra quyết định, hot path, những gì công cụ không kiểm tra được, một bản port thực sự cần những gì, và cách theo kịp bản gốc (`map`)
-- [Chuyển cả ứng dụng](whole-apps.md): chuyển server, CLI và thư viện từ front door đến `app lift`
-- [Ví dụ và tình huống thực tế](examples.md): x18n và code thực tế bằng sáu ngôn ngữ
-- [Các bản port thực tế](real-world.md): json-server, Fuse.js, vercel/ms và benchmark
-- [Cài đặt, cập nhật và phát triển](install.md): các cách cài, hướng dẫn cho Windows và cách build từ source
-- [Câu hỏi thường gặp](faq.md) · [Trạng thái dự án](STATUS.md) · [Công cụ MCP](tools.md)
 
 ## Nhà tài trợ
 
-<p align="center">
-  <a href="https://github.com/erkamyaman/rust-anything">rust-anything</a> là dự án mã nguồn mở miễn phí. Nếu dự án hữu ích với bạn, hãy cân nhắc tài trợ.<br>
-  Khoản tài trợ giúp dự án tiếp tục được phát triển.
-</p>
+<p align="center">Sản xuất tại Türkiye 🇹🇷 bởi <a href="https://github.com/erkamyaman">erKam Yaman</a><br>
+X: <a href="https://x.com/RustAnything">@RustAnything</a> · <a href="https://x.com/erkamyaman_ng">@erkamyaman_ng</a><br>
+Rust Anything miễn phí và mã nguồn mở. Nếu nó giúp ích cho công việc của bạn, tài trợ sẽ giúp dự án tiếp tục.</p>
+
+<p align="center"><sub><b>Rust Anything không có coin hay token nào.</b> Bất kỳ ai chào mời hoặc bán thứ đó đều không liên quan đến dự án này, nên đừng tin bất cứ thứ gì mờ ám dùng tên này.</sub></p>
 
 <p align="center">
-  <a href="https://coderabbit.link/erkamyaman">
+  <a href="https://coderabbit.link/er-kam">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/company-dark.svg">
       <img src="assets/sponsors/company-light.svg" width="800" alt="Nhà tài trợ doanh nghiệp: CodeRabbit">
@@ -212,10 +50,28 @@ C# cũng hoạt động theo cách tương tự. `analyze` đọc project `.cspr
 </p>
 
 <p align="center">
+  <a href="https://contextmode.ai">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/partner-dark.svg">
+      <img src="assets/sponsors/partner-light.svg" width="800" alt="Partner: Context Mode">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://www.atakdomain.com/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/domain-dark.svg">
+      <img src="assets/sponsors/domain-light.svg" width="800" alt="Domain sponsor: Atak Domain">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
   <a href="https://github.com/sponsors/erkamyaman">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sponsors-dark.svg">
-      <img src="assets/sponsors/sponsors-light.svg" width="800" alt="Nhà tài trợ: Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Ashley Hunter, Fatih Uzuntaş">
+      <img src="assets/sponsors/sponsors-light.svg" width="800" alt="Nhà tài trợ: Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Ashley Hunter, Fatih Uzuntaş, bugrcvi, starwish.ing, omerrgoren">
     </picture>
   </a>
 </p>
@@ -225,10 +81,140 @@ C# cũng hoạt động theo cách tương tự. `analyze` đọc project `.cspr
   <a href="https://buymeacoffee.com/erkamyaman"><img src="https://img.shields.io/badge/Buy_me_a_coffee-%E2%98%95-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
-## Đóng góp
+<p align="center">Tài trợ với tư cách công ty, hay việc gì khác? <a href="mailto:hello@rustanything.ai">hello@rustanything.ai</a></p>
 
-Hoan nghênh issue và pull request. [CONTRIBUTING.md](../CONTRIBUTING.md) hướng dẫn cài đặt môi trường, vị trí đặt test và cách thêm ngôn ngữ. Các lựa chọn thiết kế cùng lý do được ghi trong [DECISIONS.md](../DECISIONS.md). Bạn cũng có thể chia sẻ những lần port ứng dụng thực tế. Nếu phát hiện vấn đề bảo mật, hãy báo riêng theo hướng dẫn trong [SECURITY.md](../SECURITY.md), đồng thời đọc [quy tắc ứng xử](../CODE_OF_CONDUCT.md).
+<p align="center">Đang chuyển một codebase sang Rust? Tôi cung cấp dịch vụ tư vấn chuyển đổi sang Rust: <a href="mailto:hello@rustanything.ai">hello@rustanything.ai</a></p>
+
+## Bắt đầu nhanh
+
+Dán đoạn này vào agent lập trình của bạn:
+
+```text
+Install Rust Anything with npm i -g rust-anything, then run rust-anything setup. Run rust-anything go -- <slow command of this app> and finish the port until rust-anything gate passes.
+```
+
+Hoặc tự cài đặt:
+
+```sh
+cargo install rust-anything   # hoặc: npm install -g rust-anything
+rust-anything setup           # thêm nó vào Claude Code, Codex, Cursor, Gemini CLI và OpenCode
+rust-anything doctor          # kiểm tra các runtime mà bản gốc cần, kèm cách sửa cho từng cái
+```
+
+Hoặc dùng trình quản lý gói (tệp `.deb` có trong mỗi [bản phát hành](https://github.com/erkamyaman/rust-anything/releases/latest); xem thêm ở [cài đặt](install.md#package-managers)):
+
+```sh
+brew install erkamyaman/tap/rust-anything                              # macOS, Linux
+scoop bucket add erkamyaman https://github.com/erkamyaman/scoop-bucket  # Windows
+scoop install erkamyaman/rust-anything
+sudo apt install ./rust-anything_*_amd64.deb                           # Debian, Ubuntu
+nix run github:erkamyaman/rust-anything                                # Nix
+```
+
+> [!WARNING]
+> Việc ghi sẽ chạy code thật của bản gốc. Hãy làm trên một bản sao, và trỏ server vào một cơ sở dữ liệu thử nghiệm.
+> `record --sandbox` và `app record --sandbox` chạy nó không có mạng, repo ở chế độ chỉ đọc, kèm giới hạn CPU (sandbox-exec trên macOS, bubblewrap trên Linux; `doctor` kiểm tra xem có sẵn chưa). Trên macOS không có giới hạn bộ nhớ, và đường chạy trên Linux chưa được chạy thử (xem [STATUS.md](STATUS.md)).
+
+> [!TIP]
+> **Agent:** đọc [rustanything.ai/llms.txt](https://rustanything.ai/llms.txt) để xem các bước cài đặt, mọi lệnh và quy trình chuyển đổi.
+
+## Cách hoạt động
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/how-it-works/vi-dark.svg">
+    <img src="assets/how-it-works/vi-light.svg" width="880" alt="analyze lên kế hoạch port gì; rust-anything go tạo cầu nối, ghi lại, để agent của bạn port và chạy gate, lặp lại đến khi mọi case đã ghi đều khớp; sau đó enable chuyển các lời gọi sang Rust">
+  </picture>
+</p>
+
+**Thế nào là xong.** Hành vi, không phải test của bạn. `record` chạy bản gốc trên các input được sinh ra và được cung cấp, rồi lưu lại những gì mỗi lời gọi trả về, ném ra và in ra. Một bản port xong khi `gate` qua: mọi case đã ghi đều khớp (kể cả kiểu lỗi), và fmt, clippy, `cargo test`, kiểm tra `unsafe`, kiểm tra stub và kiểm tra câu trả lời đã ghi bị dán vào bản port đều qua. Mặc định, thông báo lỗi bị bỏ qua. `record --messages` so sánh chúng trong mọi lần `diff` và `gate` sau đó. Go và Swift so sánh thông báo dù có hay không có `--messages`, trừ các trap của Swift. Test của chính bạn cũng được chạy.
+
+**Không phải là chứng minh.** Rust Anything kiểm tra rằng port khớp với chương trình gốc trên các trường hợp nó đã chạy. [Anneal](https://github.com/google/anneal) chứng minh mã Rust theo một đặc tả, ví dụ mã `unsafe` không có hành vi không xác định. Một port giữ lại `unsafe` có thể có cả hai: khi Anneal được cài, `gate` chạy nó và in ra một dòng `anneal`.
+
+**Chọn trình thông dịch Python.** Đặt `RUST_ANYTHING_PYTHON` thành tệp thực thi Python trong môi trường ảo của bạn. Việc ghi, so sánh, `gate`, build và bật cho Python dùng trình thông dịch đó. `doctor` hiển thị tệp thực thi đã chọn. Với `record --from-tests`, lệnh kiểm thử bạn truyền sau `--` vẫn chạy như đã cho.
+
+**Test của bạn trở thành case.** `record --from-tests -- npx jest` (hoặc `pytest`) chạy bộ test của chính bản gốc và ghi lại mọi lời gọi mà nó thực hiện tới unit. `--pin-clock` cố định đồng hồ và số ngẫu nhiên ở cả hai phía, nên code phụ thuộc vào ngày tháng cũng có thể khớp.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/how-it-works-app-dark.svg">
+    <img src="assets/how-it-works-app-light.svg" width="880" alt="Port cả một ứng dụng: analyze lập kế hoạch, bạn đưa ra quyết định, app record ghi lại hành vi thật, front door chạy Rust trước bản gốc, các unit được chuyển từng cái một cho đến khi không còn gì quay về bản gốc, rồi lift để lại một ứng dụng Rust thuần">
+  </picture>
+</p>
+
+**Cả ứng dụng: CLI và server.** `app record` ghi lại một CLI (exit code, stdout, stderr, các file được ghi) hoặc, với `--http`, câu trả lời của server cho mọi request. `app front-door` dựng `rust/app`, một binary Rust nắm điểm vào và chuyển mọi thứ chưa được port cho bản gốc. `app wire` chuyển từng unit một, `app replay` phải giữ ở 100% trong khi tỷ lệ fallback giảm về không, và `app lift` để lại một ứng dụng Rust thuần.
+
+**Tác dụng phụ cũng được tính.** Một bản port quên gửi webhook hoặc email phải thất bại. `app record --effects http,smtp` (hoặc `--effect-env WEBHOOK_URL=http-url`) trỏ ứng dụng tới các bản thay thế cục bộ ghi lại mọi lời gọi và thư gửi đi, và `--db-dump "sqlite3 app.db .dump"` ghi lại cơ sở dữ liệu sau mỗi request; replay kiểm tra rằng bản port làm điều tương tự.
+
+**`app lift` chờ điều gì.** `rust-anything obligations <repo>` liệt kê những gì bản gốc cung cấp (export, lệnh, flag, route, biến môi trường, những chỗ nó cố ý thất bại), và `--evidence` liên kết từng mục với các case đã ghi chạy qua mục đó. `obligations --check` cho biết điều gì vẫn đang chặn `app lift`: một mục không case nào chạy qua, một nhóm chưa ai xác nhận, một file kỳ vọng có dòng `...`, một fallback mà front door đã đi qua nhưng không case nào giải thích. Chỉ export là liệt kê được đầy đủ; phần còn lại là những gì các bộ phát hiện nhận ra, và một người xác nhận nó (`obligations attest`) hoặc miễn một mục kèm lý do (`obligations waive`); mỗi quyết định ghi ra một ADR. Server MCP cung cấp `obligations`, `obligations_check` và `obligations_fallbacks`; hai cái đầu chỉ đọc, cái thứ ba chỉ ghi khi được đưa `write` hoặc `inputs`, và không cái nào miễn, xác nhận hay gắn một case với một nghĩa vụ: việc quyết định là của bạn. Một bản port làm bằng bản phát hành trước sẽ dừng ở lần `app lift` kế tiếp cho đến khi `obligations <repo> --check` không liệt kê gì nữa.
+
+**Bản gốc vẫn tiếp tục thay đổi?** `app drift` chạy lại bản gốc so với bản ghi của nó và liệt kê những gì giờ trả lời khác đi, và [GitHub Action](install.md#in-ci) chạy `gate` ở mỗi lần push.
+
+**Bạn là người quyết định.** Khi bạn sửa hành vi của bản port, `rules --add "<rule>"` giữ lại điều đó, và mọi prompt sau này cho agent đều kèm theo nó. Mọi thứ rust-anything ghi ra đều nằm trong `<repo>/rust/`.
+
+**Báo cáo hay chuyển đổi, bạn chọn.** `analyze` và `profile` chỉ báo cáo: một kế hoạch xếp hạng những gì nên port, và phần nào nóng dưới tải thực. Đây là các lệnh thường, nên báo cáo không tốn token nào. `go` chuyển đổi một unit: tạo cầu nối cho hàm nóng nhất, ghi lại nó, giao bản port cho agent của bạn, rồi build, diff và chạy `gate`, và chỉ bật nó lên khi mọi thứ khớp. `go` cần `profile`, nên nó chạy cho TS/JS, Python, Go, Ruby và Java; với TS/JS và Python nó bật unit ngay tại chỗ (`disable` tắt nó đi), còn với các ngôn ngữ khác nó dừng sau `gate` và `bench`. Các unit PowerShell đi qua `bridge`, `record`, `diff`, `gate` và `enable` bằng tay: `profile` không chạy PowerShell.
+
+**Một lần chạy mất bao lâu.** Một lần chạy `go` port một unit, với tối đa `--rounds` lượt agent (mặc định 3): một lượt cho bản port, rồi một lượt cho mỗi diff hoặc gate thất bại. Cả ứng dụng là một lần chạy cho mỗi unit, nên bạn có thể dừng sau bất kỳ lần nào.
+
+**Model rẻ cho kế hoạch, model mạnh cho bản port.** Kế hoạch không cần model. Cho bản port, truyền bất kỳ lệnh agent nào: `rust-anything go --agent "claude --model <model>" -- <workload>`.
+
+**Agent.** `rust-anything setup` thêm nó vào Claude Code, Codex, Cursor, Gemini CLI và OpenCode. Bất kỳ client MCP nào khác cũng có thể chạy `rust-anything mcp`, và skill cũng có thể cài riêng bằng `npx skills add erkamyaman/rust-anything` (xem [cài đặt](install.md)).
+
+## Shopify đã làm thế nào
+
+Shopify viết lại Storefront Renderer từ Ruby sang Rust trong khoảng 90 ngày, kịp cho Black Friday. Agent viết phần Rust, còn các ví dụ đã lưu về hành vi của Ruby (họ gọi là spec) đánh giá mọi thay đổi: [90 days to Black Friday](https://shopify.engineering/rust) (Logan Martel, tháng 12 năm 2026). Theo số liệu trong bài:
+
+- 20 spec qua ngay ngày đầu, cuối cùng là hơn 34,000;
+- gần 20,000 PR được merge trước Black Friday;
+- dùng một nửa CPU và một nửa thời gian phản hồi trung vị so với Ruby, thời gian phản hồi trung vị của server giảm 48%;
+- khoảng 350 tỷ request trong năm ngày Black Friday và Cyber Monday, không có một incident nào.
+
+Shopify không dùng Rust Anything. Đây là cùng một cách làm, được đóng gói cho app của bạn: các case đã ghi chính là spec, `diff`, `gate` và `app replay` đánh giá mọi thay đổi ngay trên máy, `fuzz --keep`, `shadow` và `app shadow --keep` tìm ra các case chưa ai viết, còn front door chuyển từng unit một, kèm kill switch. Bài viết của họ dạy gì, và lệnh nào làm phần nào: [hướng dẫn porting](porting-guide.md) và [rollout](rollout.md).
+
+## Ngôn ngữ
+
+| Ngôn ngữ | Trạng thái | Kiểm tra trên |
+| --- | --- | --- |
+| TypeScript/JavaScript | Đã xác minh | ESLint, Prettier, json-server, Fuse.js, vercel/ms, Maskito |
+| Python | Đã xác minh | `colorsys` của CPython (2,400/2,400 case) |
+| Go | Đã xác minh | `path` của Go (2,642/2,642) |
+| Ruby | Đã xác minh | `shellwords` từ Ruby 3.3 (1,617/1,617) |
+| Java | Đã xác minh | JDK 21 sau một facade (4,492/4,492) |
+| C | Đã xác minh | libavutil của ffmpeg, glibc |
+| C# | Đã xác minh | Google.Protobuf (2,941/2,941) |
+| PHP | Đã xác minh | PEAR `XML_Util` (1,838/1,838) |
+| Kotlin | Đã kiểm thử | fixture của repo này; Android trên một TV, khớp 279 trên 291 case, 12 case chưa được điều tra |
+| PowerShell | Đã kiểm thử | fixture của repo này |
+| Swift | Đã kiểm thử | fixture của repo này |
+
+**Đã xác minh** nghĩa là đã port trọn vẹn trên code thật do người khác viết; **Đã kiểm thử** nghĩa là được bao phủ bởi test của repo này trên fixture. Mọi lần chạy, kèm ngày và cách kiểm tra: [STATUS.md](STATUS.md).
+
+## Các lệnh
+
+| Lệnh | Chức năng |
+| --- | --- |
+| `rust-anything go -- <workload>` | Profile, tạo cầu nối cho hàm nóng nhất, ghi lại nó, giao bản port cho agent của bạn, chạy gate, bật nó lên |
+| `rust-anything analyze <repo>` | Kế hoạch chuyển đổi được xếp hạng: unit, mức sẵn sàng, rủi ro, phụ thuộc |
+| `rust-anything profile <repo> -- <workload>` | Phần nào nóng dưới tải thực, và nên port hoặc gộp gì |
+| `rust-anything bridge <repo> <unit>` | Crate Rust có binding cho một unit, stub trong `src/port.rs` |
+| `rust-anything record <crate>` | Ghi lại những gì bản gốc trả về, ném ra và in ra (`--inputs`, `--from-tests`, `--pin-clock`) |
+| `rust-anything explore <crate>` | Mọi trạng thái mà một class đạt tới, mỗi trạng thái bằng chuỗi lời gọi ngắn nhất (`--dot` vẽ đồ thị) |
+| `rust-anything diff <crate>` | Chạy lại mọi case đã ghi với module Rust |
+| `rust-anything bench <crate>` | Đo thời gian bản gốc và Rust trên các case đã ghi, tính cả cầu nối |
+| `rust-anything fuzz <crate>` | Input mới qua cả hai phía: những gì bản ghi chưa bao quát |
+| `rust-anything gate <crate>` | Định nghĩa của xong |
+| `rust-anything selftest` | Đặt các bản port sai vào một thư mục tạm và kiểm tra rằng `diff` và `gate` từ chối từng bản |
+| `rust-anything enable` / `disable <crate>` | Chuyển bên gọi sang Rust, hoặc chuyển lại |
+| `rust-anything report <crate>` | `REPORT.md` và một thẻ cho pull request |
+| `rust-anything app record` / `front-door` / `wire` / `replay` / `lift` / `drift` | Port cả một CLI hoặc server |
+| `rust-anything obligations <repo>` | Những gì bản gốc cung cấp, và với `--check` thì điều gì vẫn đang chặn `app lift` |
+| `rust-anything result <id>` | Đọc một phần của kết quả quá lớn để trả nguyên vẹn (`--detail summary` hoặc `auto` giữ lại), theo JSON pointer, `--match` và từng trang |
+| `rust-anything rules <repo> --add "<rule>"` | Hành vi bạn đã sửa, được giữ trong mọi bản port sau này |
+| `rust-anything map <repo>` | Mọi unit, crate của nó, các case và diff gần nhất |
+| `rust-anything cases <crate>` | Theo từng hàm: số case, tỉ lệ ném lỗi, các lỗi thường gặp nhất; `--stats` thêm kiểu giá trị theo từng đối số và kết quả; `--minimize` liệt kê các case không thêm gì mới |
+| `rust-anything log <repo>` | Mọi lần bật hoặc tắt, mọi kết quả wire, lift và gate, từ `rust/audit.jsonl` |
+| `rust-anything setup` / `doctor` / `mcp` | Cài đặt cho agent, kiểm tra runtime, server MCP |
 
 ## Giấy phép
 
-[MIT](../LICENSE) © [Erkam Yaman](https://github.com/erkamyaman). Các bản port và code được tạo trong repo thuộc về bạn.
+[MIT](../LICENSE-MIT) © [Erkam Yaman](https://github.com/erkamyaman). Các bản port và code được tạo trong repo thuộc về bạn.

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Uygulamanızın tamamını parça parça Rust ile yeniden yazın",
-    "description": "Uygulamanızı parça parça Rust ile yeniden yazın, her adımda orijinaline karşı doğrulayın. TypeScript/JavaScript, Python, C, Go, Ruby, Java, PHP ve C# ile yazılmış CLI'lar, sunucular ve kütüphaneler."
+    "description": "Uygulamanızı parça parça Rust ile yeniden yazın, her adımda orijinaline karşı doğrulayın. TypeScript/JavaScript, Python, C, Go, Ruby, Java, Kotlin, PHP, PowerShell ve C# ile yazılmış CLI'lar, sunucular ve kütüphaneler."
   },
   "ui": {
     "docs": "Dokümantasyon",
@@ -17,8 +17,8 @@
     "closeMenu": "Menüyü kapat",
     "menu": "Menü",
     "language": "Dil",
-    "home": "rust-anything ana sayfa",
-    "github": "GitHub'da rust-anything",
+    "home": "Rust Anything ana sayfa",
+    "github": "GitHub'da Rust Anything",
     "onThisPage": "Bu sayfada",
     "editPage": "Bu sayfayı GitHub'da düzenleyin",
     "previous": "Önceki",
@@ -41,6 +41,7 @@
     "issues": "Issue'lar",
     "status": "Durum",
     "sponsor": "Sponsor ol",
+    "footerBrand": "Marka",
     "madeBy": "Yapan:"
   },
   "nav": {
@@ -104,7 +105,7 @@
   "hero": {
     "title1": "Uygulamanızı Rust ile yeniden yazın.",
     "title2": "Aynı davrandığını kanıtlayın.",
-    "sub": "rust-anything kodunuzun ne yaptığını kaydeder, ardından kaydedilen her vakayı Rust portuna karşı yeniden oynatır. Rust'ı ajanınız yazar. Çıktılar eşleşene kadar hiçbir şey yayınlanmaz.",
+    "sub": "Rust Anything kodunuzun ne yaptığını kaydeder, ardından kaydedilen her vakayı Rust portuna karşı yeniden oynatır. Rust'ı ajanınız yazar. Çıktılar eşleşene kadar hiçbir şey yayınlanmaz.",
     "cta": "Hızlı başlangıcı okuyun",
     "source": "GitHub'daki kaynak kod",
     "sourceLanguage": "Kaynak dil",
@@ -117,7 +118,7 @@
       {
         "v": "32",
         "unit": "x",
-        "k": "50,000 string üzerinde sorgu başına Fuse.js araması, Apple M4"
+        "k": "50,000 string üzerinde sorgu başına Fuse.js araması, Apple M4, 10 çekirdek"
       },
       {
         "v": "3.5",
@@ -130,18 +131,18 @@
         "k": "saf Rust binary üzerinde eşleşen json-server HTTP vakası"
       },
       {
-        "v": "8",
+        "v": "10",
         "unit": "",
-        "k": "dil: altısında doğrulanmış birim portları, PHP ve C# tüm uygulamalar için"
+        "k": "languages: eight with verified ports, Kotlin and PowerShell tested end to end"
       }
     ],
     "installTitle": "Kurulum",
-    "installDesc": "CLI'ı kurun, ardından MCP sunucusunu ve iş akışı skill'ini Claude Code, Codex, Cursor ve Gemini CLI'a kaydedin.",
+    "installDesc": "CLI'ı kurun, ardından MCP sunucusunu ve iş akışı skill'ini Claude Code, Codex, Cursor, Gemini CLI ve OpenCode'a kaydedin.",
     "installNote": "macOS, Linux ve Windows için hazır derlenmiş binary'ler her [GitHub release]({releases}) sayfasında bulunur.",
-    "agentPrompt": "rust-anything'i kur: `cargo install rust-anything`, ardından `rust-anything setup` çalıştır.",
+    "agentPrompt": "Rust Anything'i kur: `cargo install rust-anything`, ardından `rust-anything setup` çalıştır.",
     "agentRestart": "Seni ne zaman yeniden başlatmam gerektiğini söyle.",
     "loopTitle": "Bir port nasıl tamamlanır",
-    "loopDesc": "Doğruluğun kaynağı orijinal kod olarak kalır. rust-anything kodu çevirmez: bir ajanın tahmin edemeyeceklerini ve bir portun ne zaman bittiğini söyleyen bir gate'i sağlar.",
+    "loopDesc": "Doğruluğun kaynağı orijinal kod olarak kalır. Rust Anything kodu çevirmez: bir ajanın tahmin edemeyeceklerini ve bir portun ne zaman bittiğini söyleyen bir gate'i sağlar.",
     "steps": [
       {
         "title": "Kaydet",
@@ -207,14 +208,14 @@
         "href": "/docs/real-world/fuse-js",
         "kind": "Fuse.js · string listesi araması",
         "big": "32x",
-        "text": "50,000 string üzerinde sorgu başına daha hızlı (91.2 ms → 2.8 ms, Apple M4). 3,414/3,414 kayıtlı vaka eşleşiyor; 360 aramada sonuçlar Fuse ile bayt bayt aynı.",
+        "text": "50,000 string üzerinde sorgu başına daha hızlı (91.2 ms → 2.8 ms, Apple M4, 10 çekirdek). 3,414/3,414 kayıtlı vaka eşleşiyor; 360 aramada sonuçlar Fuse ile bayt bayt aynı.",
         "rows": [
           {
-            "k": "10,000 string",
+            "k": "10,000 string, tüm çekirdekler",
             "v": "27 ila 30x"
           },
           {
-            "k": "1,000 string",
+            "k": "1,000 string, tüm çekirdekler",
             "v": "18x"
           },
           {
@@ -236,11 +237,11 @@
             "slow": true
           },
           {
-            "k": "Batch, parse x100,000",
+            "k": "Batch, parse x100,000, tüm çekirdekler",
             "v": "18x"
           },
           {
-            "k": "Batch, format x100,000",
+            "k": "Batch, format x100,000, tüm çekirdekler",
             "v": "0.8x",
             "slow": true
           }
@@ -258,7 +259,7 @@
     "benchPostRow": "POST /comments, 10 bağlantı",
     "benchNote": "Farkın küçük olduğu yerler: 10,000 gönderilik listenin tamamını okuyan tek bağlantı (1.2x) ve büyük veritabanındaki yazmalar (1.1 ila 1.2x); çünkü ikisi de her yazmada dosyanın tamamını yeniden yazar. [Tüm tablolar](/docs/real-world/json-server)",
     "langsTitle": "Diller",
-    "langsDesc": "Dil, depodan otomatik algılanır. C dışındaki her dil batch'leri de alır: öğeler sınırı bir kez geçer ve tüm çekirdeklerde Rust içinde kalır.",
+    "langsDesc": "Dil, depodan otomatik algılanır. C, PHP, C# ve PowerShell dışındaki her dil batch'leri de alır: öğeler sınırı bir kez geçer ve tüm çekirdeklerde Rust içinde kalır.",
     "verified": "Doğrulanmış",
     "wholeApps": "Tüm uygulamalar",
     "langMeta": {
@@ -267,13 +268,15 @@
       "c": "extern \"C\". glibc cephesi: 1,859/1,859",
       "go": "cgo ve ikili bir wire. Go path: 2,642/2,642",
       "ruby": "magnus. shellwords: 1,617/1,617",
-      "java": "JNI ve ikili bir wire. JDK cephesi: 4,492/4,492",
-      "php": "tüm uygulama kaydetme ve yeniden oynatma; birim köprüleri sırada",
-      "csharp": "tüm uygulama kaydetme ve yeniden oynatma; birim köprüleri sırada"
+      "java": "JNI ve ikili bir wire. JDK cephesi: 4,492/4,492"
     },
     "sponsorsTitle": "Sponsorlar",
-    "sponsorsDesc": "rust-anything ücretsiz ve açık kaynaktır. İşinize yarıyorsa lütfen sponsor olmayı düşünün. Desteğiniz geliştirmenin sürmesini sağlar.",
+    "sponsorsDesc": "Rust Anything ücretsiz ve açık kaynaktır. İşinize yarıyorsa lütfen sponsor olmayı düşünün. Desteğiniz geliştirmenin sürmesini sağlar.",
     "companySponsor": "Şirket sponsoru",
+    "partner": "Partner",
+    "domainSponsor": "Alan adı sponsoru",
+    "peopleSponsors": "Bireysel sponsorlar",
+    "buyCoffee": "Bana bir kahve ısmarla",
     "becomeSponsor": "Sponsor olun"
   }
 }

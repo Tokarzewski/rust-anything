@@ -16,7 +16,9 @@ const WORK_DIR: &str = ".rust-anything";
 
 fn run(cmd: &mut Command, what: &str) -> Result<()> {
     let _scratch = crate::harness::scratch_cwd(cmd)?;
-    let output = cmd.output().with_context(|| format!("running {what}"))?;
+    let output = cmd
+        .output()
+        .map_err(|e| crate::process::spawn_error(cmd, what, e))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let tail: Vec<&str> = stderr.lines().rev().take(25).collect();
@@ -29,7 +31,7 @@ fn run(cmd: &mut Command, what: &str) -> Result<()> {
     Ok(())
 }
 
-fn compiler() -> &'static str {
+pub(crate) fn compiler() -> &'static str {
     if Command::new("cc").arg("--version").output().is_ok() {
         "cc"
     } else {
@@ -153,7 +155,26 @@ fn python() -> Command {
     cmd
 }
 
-pub fn record(crate_dir: &Path, manifest: &Manifest, cases: &[Value]) -> Result<PathBuf> {
+/// The driver runs each case in a forked child, so a case that crashes the original does not end
+/// the run. Windows has no `fork`: say so before compiling anything, instead of failing in the
+/// driver with `os.fork` missing.
+fn forking(windows: bool) -> Result<()> {
+    if windows {
+        bail!(
+            "recording and diffing a C unit needs Linux or macOS (WSL on Windows): the C driver \
+             runs each case in a forked process, and Windows has no fork"
+        );
+    }
+    Ok(())
+}
+
+pub fn record(
+    crate_dir: &Path,
+    manifest: &Manifest,
+    cases: &[Value],
+    sandbox: Option<&Path>,
+) -> Result<PathBuf> {
+    forking(cfg!(windows))?;
     let original = build_original(crate_dir, manifest)?;
     let (driver, sigs) = driver(crate_dir, manifest)?;
     let out = crate_dir.join(CASES);
@@ -162,6 +183,7 @@ pub fn record(crate_dir: &Path, manifest: &Manifest, cases: &[Value]) -> Result<
         &crate_dir.join(WORK_DIR),
         &out,
         "python (ctypes)",
+        sandbox,
         |inputs, part| {
             let mut cmd = python();
             cmd.arg(&driver)
@@ -178,16 +200,23 @@ pub fn record(crate_dir: &Path, manifest: &Manifest, cases: &[Value]) -> Result<
 
 /// The Rust library: `lib<name>.so`, `.dylib` or `.dll`.
 pub fn build(crate_dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
-    let target = crate_dir.join("target");
+    let target = crate::cache::target_for(crate_dir)?;
+    let started = std::time::SystemTime::now();
     run(
         Command::new("cargo")
             .args(["build", "--release", "--manifest-path"])
             .arg(crate_dir.join("Cargo.toml"))
-            .env("CARGO_TARGET_DIR", &target),
+            .env("CARGO_TARGET_DIR", &target.dir),
         "cargo build",
     )?;
     let lib = manifest.lib_name();
-    let release = target.join("release");
+    let release = crate::cache::publish(
+        &target,
+        crate_dir,
+        &lib,
+        &target.dir.join("release"),
+        started,
+    )?;
     [
         format!("lib{lib}.so"),
         format!("lib{lib}.dylib"),
@@ -213,8 +242,9 @@ pub fn built_library(crate_dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
     .find(|p| p.exists())
     .with_context(|| {
         format!(
-            "no built library in {} (run `rust-anything build` first)",
-            release.display()
+            "no built library in {} (run `rust-anything build {}` first)",
+            release.display(),
+            crate::app::cli_path(crate_dir)
         )
     })
 }
@@ -228,8 +258,9 @@ pub fn diff(crate_dir: &Path, manifest: &Manifest) -> Result<DiffOutcome> {
         );
     }
     let rust = built_library(crate_dir, manifest)?;
+    forking(cfg!(windows))?;
     let (driver, sigs) = driver(crate_dir, manifest)?;
-    let out = crate_dir.join(WORK_DIR).join("diff.json");
+    let out = crate::harness::fresh_result(crate_dir, "diff")?;
     run(
         python()
             .arg(&driver)
@@ -240,7 +271,7 @@ pub fn diff(crate_dir: &Path, manifest: &Manifest) -> Result<DiffOutcome> {
             .arg(&out),
         "python (ctypes)",
     )?;
-    Ok(serde_json::from_str(&std::fs::read_to_string(&out)?)?)
+    crate::harness::read_result(crate_dir, &out, "python (ctypes)")
 }
 
 pub fn bench(crate_dir: &Path, manifest: &Manifest, min_ms: u64) -> Result<Vec<BenchRow>> {
@@ -281,6 +312,8 @@ pub fn bench(crate_dir: &Path, manifest: &Manifest, min_ms: u64) -> Result<Vec<B
         .arg("-lm");
     run(&mut cmd, "cc (bench)")?;
     let out = work.join("bench.json");
+    // A run that ends early must not leave the previous timings to be read as its own.
+    let _ = std::fs::remove_file(&out);
     run(Command::new(&bin).arg(&out), "bench")?;
     let timings: serde_json::Map<String, Value> =
         serde_json::from_str(&std::fs::read_to_string(&out)?)?;
@@ -291,14 +324,42 @@ pub fn bench(crate_dir: &Path, manifest: &Manifest, min_ms: u64) -> Result<Vec<B
             let t = timings.get(&f.name)?;
             let (o, n) = (t["original_ns"].as_f64()?, t["rust_ns"].as_f64()?);
             Some(BenchRow {
+                failing: false,
                 name: f.name.clone(),
                 cases: usize::try_from(t["cases"].as_u64().unwrap_or(0)).unwrap_or(0),
                 original_ns: o,
                 rust_ns: n,
                 speedup: o / n,
+                ..Default::default()
             })
         })
         .collect())
+}
+
+pub(crate) fn driver_lock(crate_dir: &Path) -> Result<std::fs::File> {
+    let work = crate_dir.join(WORK_DIR);
+    std::fs::create_dir_all(&work)?;
+    let path = work.join("driver.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    file.lock()
+        .with_context(|| format!("locking {}", path.display()))?;
+    Ok(file)
+}
+
+pub(crate) fn timings(
+    out: &Path,
+    run: impl FnOnce() -> Result<()>,
+) -> Result<serde_json::Map<String, Value>> {
+    let _ = std::fs::remove_file(out);
+    run()?;
+    let text = std::fs::read_to_string(out)
+        .with_context(|| format!("the bench driver wrote no timings to {}", out.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("reading {}", out.display()))
 }
 
 /// The project's C sources without `main`, and the folders with headers.
@@ -857,7 +918,7 @@ def record(lib, sigs, inputs, out_path):
 
 def diff(lib, sigs, cases_path, out_path):
     functions = bind(lib, json.load(open(sigs)))
-    summary = {"total": 0, "passed": 0, "failed": 0, "missing": [], "mismatches": []}
+    summary = {"total": 0, "passed": 0, "failed": 0, "missing": [], "mismatches": [], "not_rerun": 0}
     for c in cases_of(cases_path):
         summary["total"] += 1
         if c["fn"] not in functions:
@@ -870,8 +931,10 @@ def diff(lib, sigs, cases_path, out_path):
             "returns a pointer outside its arguments",
             "writes a pointer outside its arguments",
         ):
-            # The original's behavior is undefined there: any answer of the port passes.
+            # The original's behavior is undefined there: any answer of the port passes. They are
+            # counted apart, so the verdict says how many cases were not run against the port.
             summary["passed"] += 1
+            summary["not_rerun"] += 1
             continue
         got = isolated(functions, c)
         expected = {"error": c["error"]} if "error" in c else {"ok": c.get("ok")}
@@ -921,3 +984,57 @@ if __name__ == "__main__":
     elif mode == "bench":
         bench(rest[0], rest[1], rest[2], rest[3], rest[4], int(rest[5]))
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c_units_record_only_where_the_driver_can_fork() {
+        let refused = forking(true).unwrap_err().to_string();
+        assert!(refused.contains("Windows has no fork"), "{refused}");
+        assert!(refused.contains("WSL"), "{refused}");
+        assert!(forking(false).is_ok());
+    }
+
+    #[test]
+    fn c_literal_escapes_quotes_question_marks_and_non_ascii_bytes() {
+        assert_eq!(c_literal("abc"), r#""abc""#);
+        assert_eq!(c_literal(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(c_literal(r"a\b"), r#""a\\b""#);
+        assert_eq!(c_literal("??="), r#""\077\077=""#);
+        assert_eq!(c_literal("a\nb"), r#""a\012b""#);
+        assert_eq!(c_literal("é"), r#""\303\251""#);
+        assert_eq!(c_literal("\t\u{7f}"), r#""\011\177""#);
+        assert_eq!(c_literal(""), r#""""#);
+    }
+
+    #[test]
+    fn a_second_driver_run_in_the_crate_waits_for_the_first() {
+        let dir = crate::app::temp_dir("driver-lock").unwrap();
+        let held = driver_lock(&dir).unwrap();
+        let other = std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join(WORK_DIR).join("driver.lock"))
+            .unwrap();
+        assert!(other.try_lock().is_err());
+        drop(held);
+        assert!(other.try_lock().is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn timings_from_an_earlier_run_are_not_read_as_this_ones() {
+        let dir = crate::app::temp_dir("bench-stale").unwrap();
+        let out = dir.join("bench-rust.json");
+        std::fs::write(&out, r#"{"f": {"cases": 1, "ns": 5.0}}"#).unwrap();
+        assert!(timings(&out, || Ok(())).is_err());
+        let fresh = timings(&out, || {
+            std::fs::write(&out, r#"{"g": {"cases": 2, "ns": 7.0}}"#)?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(fresh.contains_key("g"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

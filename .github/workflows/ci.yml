@@ -1,12 +1,39 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$BASE" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE" HEAD | grep -qE '^(src/|tests/|demo/|crates/|Cargo\.(toml|lock)$|build\.rs$|\.github/workflows/ci\.yml$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   actionlint:
     runs-on: ubuntu-latest
     steps:
@@ -44,10 +71,32 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
+  # crates/js-compat: its own tests, and its oracle against Node 24.
+  js-compat:
+    runs-on: ubuntu-latest
+    env:
+      RUST_ANYTHING_REQUIRE: node
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/js-compat
+      - run: cargo fmt --check --manifest-path crates/js-compat/Cargo.toml
+      - run: cargo clippy --locked --all-targets --manifest-path crates/js-compat/Cargo.toml -- -D warnings
+      - run: cargo test --locked --manifest-path crates/js-compat/Cargo.toml
+
   macos:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
     env:
-      RUST_ANYTHING_REQUIRE: node,python3,go,ruby,java,cc,cargo
+      RUST_ANYTHING_REQUIRE: node,python3,go,ruby,java,cc,cargo,pwsh,swiftc,php,dotnet,kotlinc
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -59,7 +108,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
       - uses: ruby/setup-ruby@v1
@@ -69,6 +118,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Install PowerShell 7 when the image lacks it
+        run: command -v pwsh || brew install powershell
+      - name: Install PHP, the .NET SDK and Kotlin when the image lacks them
+        run: |
+          command -v php || brew install php
+          command -v dotnet || brew install --cask dotnet-sdk
+          command -v kotlinc || brew install kotlin
       - uses: Swatinem/rust-cache@v2
       - run: cargo test
       - run: cargo install --path .
@@ -95,7 +151,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
       - uses: ruby/setup-ruby@v1
@@ -108,8 +164,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Test Windows command parsing
         run: cargo test --locked --lib app::tests::shell_words
+      - name: Run the debug CLI (1 MB main-thread stack)
+        run: cargo test --locked --test analyze --test diff_missing_folder --test doctor --test cli_help
       - name: Run native bridge integration tests
         run: cargo test --locked --test native -- --nocapture
+
+  # PowerShell units end to end (bridge, record, diff, gate, enable) under pwsh 7.4+.
+  powershell:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUST_ANYTHING_REQUIRE: pwsh,cargo
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install PowerShell 7 when the image lacks it
+        if: runner.os == 'Linux'
+        run: command -v pwsh || sudo snap install powershell --classic
+      - name: PowerShell version
+        run: pwsh -NoProfile -NonInteractive -Version
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --test powershell -- --nocapture
+      - run: cargo test --locked --lib lang::powershell
 
   # The whole loop on a real port: build both bridges and pass the gate.
   demo:

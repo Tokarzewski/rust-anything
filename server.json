@@ -7,14 +7,14 @@
     "url": "https://github.com/erkamyaman/rust-anything",
     "source": "github"
   },
-  "websiteUrl": "https://github.com/erkamyaman/rust-anything",
-  "version": "2.1.0",
+  "websiteUrl": "https://rustanything.ai",
+  "version": "5.3.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "rust-anything",
-      "version": "2.1.0",
+      "version": "5.3.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

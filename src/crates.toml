@@ -47,7 +47,7 @@ fit = "good"
 [[ts]]
 names = ["picomatch", "minimatch", "micromatch"]
 crates = "globset"
-fit = "good"
+fit = "partial"
 note = "Check brace and extglob edge cases."
 
 [[ts]]
@@ -68,7 +68,8 @@ fit = "good"
 [[ts]]
 names = ["cac", "commander", "yargs", "minimist", "citty"]
 crates = "clap"
-fit = "good"
+fit = "partial"
+note = "clap is strict; minimist and yargs accept what clap rejects: record the argument shapes your CLI really gets."
 
 [[ts]]
 names = ["vscode-languageserver"]
@@ -135,7 +136,8 @@ note = "Middleware ports by hand."
 [[ts]]
 names = ["fast-xml-parser", "xml2js", "sax"]
 crates = "quick-xml"
-fit = "good"
+fit = "partial"
+note = "The first two return JS objects; quick-xml is a pull parser, so the result shape is yours to build."
 
 [[ts]]
 names = ["smol-toml", "toml", "@iarna/toml"]
@@ -155,7 +157,8 @@ fit = "good"
 [[ts]]
 names = ["dayjs", "date-fns", "luxon", "moment"]
 crates = "jiff"
-fit = "good"
+fit = "partial"
+note = "Format tokens, lenient non-ISO parsing, locales and (moment, dayjs) mutability differ from jiff: port the calls you use and test them."
 
 [[ts]]
 names = ["diff", "jsdiff"]
@@ -180,12 +183,14 @@ fit = "good"
 [[ts]]
 names = ["pino", "debug", "consola", "winston"]
 crates = "tracing"
-fit = "good"
+fit = "partial"
+note = "Output format and the DEBUG namespace variable differ from tracing's."
 
 [[ts]]
 names = ["lodash", "lodash-es", "es-toolkit", "radash"]
 crates = "std, itertools"
-fit = "good"
+fit = "partial"
+note = "Only the simple helpers have a std counterpart; merge, get, template, debounce and isEqual have none."
 
 [[ts]]
 names = ["fuse.js"]
@@ -310,7 +315,8 @@ fit = "partial"
 [[ts]]
 names = ["marked", "markdown-it", "remark"]
 crates = "pulldown-cmark, comrak"
-fit = "good"
+fit = "partial"
+note = "The HTML differs by flavour and plugins: compare on your own documents."
 
 [[ts]]
 names = ["helmet", "cors", "compression"]
@@ -332,7 +338,8 @@ fit = "good"
 [[ts]]
 names = ["ora", "listr2", "cli-progress"]
 crates = "indicatif"
-fit = "good"
+fit = "partial"
+note = "indicatif draws progress; listr2 is a task runner and has no counterpart."
 
 [[ts]]
 names = ["@prisma/client", "knex", "drizzle-orm", "sequelize", "typeorm"]
@@ -439,10 +446,15 @@ fit = "none"
 note = "Web framework: keep the app in Python."
 
 [[python]]
-names = ["pytest", "hypothesis", "mypy"]
+names = [
+  "pytest", "hypothesis", "mypy", "pytest-cov", "coverage", "pytest-xdist", "pytest-mock",
+  "setuptools", "wheel", "build", "twine", "tox", "nox", "flake8", "black", "ruff", "isort",
+  "pylint", "pre-commit",
+]
 crates = "-"
 fit = "none"
 note = "Tooling, not runtime."
+tooling = true
 
 [[python]]
 names = ["av", "ffmpeg-python", "ffmpeg", "imageio-ffmpeg"]
@@ -455,6 +467,105 @@ names = ["opuslib"]
 crates = "opus"
 fit = "good"
 note = "Binds libopus. For pure Rust, rusty-opus implements RFC 6716 (encoder and decoder)."
+
+[[python]]
+names = ["redis", "aioredis"]
+crates = "redis"
+fit = "good"
+
+[[python]]
+names = ["websockets", "websocket-client", "websocket"]
+crates = "tokio-tungstenite"
+fit = "good"
+
+[[python]]
+names = ["pyjwt", "jwt", "python-jose", "jose"]
+crates = "jsonwebtoken"
+fit = "good"
+
+[[python]]
+names = ["authlib"]
+crates = "-"
+fit = "none"
+note = "an OAuth/OIDC client: the flows are rewritten, not replaced by a JWT crate"
+
+[[python]]
+names = ["bcrypt", "passlib"]
+crates = "argon2, bcrypt"
+fit = "good"
+
+[[python]]
+names = ["grpcio", "grpc", "grpclib"]
+crates = "tonic"
+fit = "good"
+
+[[python]]
+names = ["protobuf", "google.protobuf"]
+crates = "prost"
+fit = "good"
+
+[[python]]
+names = ["tenacity", "backoff"]
+crates = "backon"
+fit = "good"
+
+[[python]]
+names = ["structlog", "loguru"]
+crates = "tracing"
+fit = "good"
+
+[[python]]
+names = ["aiofiles"]
+crates = "tokio::fs"
+fit = "good"
+
+[[python]]
+names = ["anyio", "trio", "gevent"]
+crates = "tokio"
+fit = "partial"
+
+[[python]]
+names = ["motor", "pymongo"]
+crates = "mongodb"
+fit = "good"
+
+[[python]]
+names = ["boto3", "botocore"]
+crates = "aws-sdk-* (per service)"
+fit = "partial"
+note = "one crate per AWS service"
+
+[[python]]
+names = ["celery", "rq", "dramatiq"]
+crates = "apalis"
+fit = "partial"
+
+[[python]]
+names = ["paramiko", "asyncssh"]
+crates = "russh"
+fit = "partial"
+
+[[python]]
+names = ["scipy"]
+crates = "ndarray, statrs"
+fit = "partial"
+
+[[python]]
+names = ["scikit-learn", "sklearn", "xgboost"]
+crates = "linfa"
+fit = "partial"
+note = "estimators have to be retrained or the model loaded"
+
+[[python]]
+names = ["matplotlib", "seaborn"]
+crates = "plotters"
+fit = "partial"
+
+[[python]]
+names = ["uvicorn", "gunicorn", "hypercorn"]
+crates = "axum"
+fit = "none"
+note = "a server is an application rewrite, not a port"
 
 [[c]]
 names = ["<zlib.h>"]
@@ -895,7 +1006,13 @@ crates = "redis"
 fit = "good"
 
 [[php]]
-names = ["laravel/framework", "slim/slim", "symfony/framework-bundle", "laminas/laminas-mvc", "cakephp/cakephp", "yiisoft/yii2"]
+names = ["laravel/framework"]
+crates = "laravel-rust"
+fit = "partial"
+note = "Laravel Rust (beta, 0.x: the API may change before 1.0) has routes, middleware, models, validation, queues, mail and auth; moving to it is still a whole-app rewrite"
+
+[[php]]
+names = ["slim/slim", "symfony/framework-bundle", "laminas/laminas-mvc", "cakephp/cakephp", "yiisoft/yii2"]
 crates = "axum"
 fit = "none"
 note = "a web framework is an application rewrite, not a port"
@@ -912,7 +1029,7 @@ fit = "good"
 
 [[php]]
 names = ["symfony/yaml"]
-crates = "serde_yaml"
+crates = "serde_yaml_ng"
 fit = "good"
 
 [[php]]
@@ -1229,3 +1346,50 @@ prefixes = ["androidx.", "android."]
 crates = "-"
 fit = "none"
 note = "The Android framework is the platform the port runs under, not a library it replaces."
+
+[[swift]]
+names = ["swift-argument-parser", "ArgumentParser"]
+crates = "clap"
+fit = "good"
+
+[[swift]]
+names = ["swift-collections", "Collections", "OrderedCollections", "DequeModule"]
+crates = "indexmap, std::collections::VecDeque"
+fit = "good"
+
+[[swift]]
+names = ["swift-algorithms", "Algorithms"]
+crates = "itertools"
+fit = "good"
+
+[[swift]]
+names = ["swift-numerics", "Numerics", "RealModule", "ComplexModule"]
+crates = "num-traits, num-complex"
+fit = "good"
+
+[[swift]]
+names = ["swift-log", "Logging"]
+crates = "tracing"
+fit = "good"
+
+[[swift]]
+names = ["swift-crypto", "Crypto"]
+crates = "sha2, hmac, aes-gcm, ed25519-dalek"
+fit = "partial"
+note = "One crate per primitive; check each algorithm the code calls."
+
+[[swift]]
+names = ["Yams"]
+crates = "saphyr, serde_yaml_ng"
+fit = "partial"
+
+[[swift]]
+names = ["swift-nio", "NIO", "NIOCore", "NIOHTTP1", "Vapor", "Hummingbird"]
+crates = "tokio, hyper, axum"
+fit = "none"
+note = "A server framework is an application rewrite, not a port."
+
+[[swift]]
+names = ["Alamofire"]
+crates = "reqwest"
+fit = "partial"

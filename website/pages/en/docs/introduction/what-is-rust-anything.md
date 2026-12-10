@@ -5,9 +5,9 @@ description: rust-anything records what your app does today and checks every pie
 
 # What is rust-anything
 
-<p class="lead">Rewrite your whole app in Rust, one piece at a time. rust-anything records what your Node.js (TypeScript/JavaScript), Python, C, Go, Ruby or Java app does today, then checks every piece of the Rust rewrite against that recording before it moves on, until the app is pure Rust.</p>
+<p class="lead">Rewrite your whole app in Rust, one piece at a time. rust-anything records what your TypeScript/JavaScript, Python, Go, Ruby, Java, C, C#, PHP, Kotlin, PowerShell or Swift app does today, then checks every piece of the Rust rewrite against that recording before it moves on, until the app is pure Rust.</p>
 
-It works on CLIs, HTTP servers and libraries. Your coding agent (Claude Code, Codex, Cursor, Gemini CLI) or you write the Rust. PHP and C# are in [preview](/docs/languages/php).
+It works on CLIs, HTTP servers and libraries. Your coding agent (Claude Code, Codex, Cursor, Gemini CLI, OpenCode) or you write the Rust. How far each language has been checked is on the [languages overview](/docs/languages/overview).
 
 ## What it does, and what it doesn't
 
@@ -48,4 +48,5 @@ Passing means the Rust matches every case that was recorded, nothing more. Read 
 - [Quick start](/docs/introduction/quick-start): install it and ask your agent for a first port.
 - [The loop](/docs/concepts/the-loop): every step for one unit.
 - [Port a whole app](/docs/whole-apps/overview): from the first recording to a pure Rust binary.
+- [Porting guide](/docs/guides/porting): what Shopify's Ruby to Rust rewrite teaches about a port, and where Rust Anything fits.
 - [Real-world ports](/docs/real-world/overview): json-server, Fuse.js, vercel/ms and more, with the slow results next to the fast ones.

@@ -3,12 +3,13 @@ import { basename, dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
 import satori from 'satori'
 import { Resvg, initWasm } from '@resvg/resvg-wasm'
-import { REPO_ROOT, WEBSITE_ROOT } from './md-include.mjs'
-import { docPages } from './pages.mjs'
+import { REPO_ROOT, WEBSITE_ROOT, expandIncludes } from './md-include.mjs'
+import { docPages, PAGES_DIR } from './pages.mjs'
 
 const require = createRequire(import.meta.url)
 const LOGO_FILE = join(REPO_ROOT, 'docs', 'assets', 'icon.svg')
 const OG_LOGO = join(REPO_ROOT, 'website', 'public', 'icon-192.png')
+const OG_CRAB = join(REPO_ROOT, 'docs', 'assets', 'logo.png')
 function isClientDir(ctx, options) {
   if (!options.dir) return false
   const env = ctx.environment?.name
@@ -34,7 +35,7 @@ export function faviconPlugin() {
   }
 }
 
-const LOCALE_CODES = ['en', 'tr', 'zh', 'zh-tw', 'de', 'fr', 'ru', 'uk', 'ja', 'ko', 'az', 'uz', 'kk', 'ky', 'tk', 'tt', 'ug', 'pt']
+const LOCALE_CODES = ['en', 'tr', 'zh', 'zh-tw', 'de', 'fr', 'ru', 'uk', 'ja', 'ko', 'az', 'uz', 'kk', 'ky', 'tk', 'tt', 'pt', 'ar', 'fa', 'vi', 'hi', 'es', 'it', 'id', 'ta']
 
 function searchEntries(locale = 'en') {
   const prefix = locale === 'en' ? '/docs/' : `/${locale}/docs/`
@@ -90,41 +91,64 @@ function h(type, style, ...kids) {
   return { type, props: { ...props, children: children.length === 1 ? children[0] : children } }
 }
 
-export async function renderOg({ title, eyebrow }) {
+export async function renderOg({ title, eyebrow, home = false }) {
   wasmReady ??= initWasm(readFileSync(require.resolve('@resvg/resvg-wasm/index_bg.wasm')))
   await wasmReady
-  const logo = `data:image/png;base64,${readFileSync(OG_LOGO).toString('base64')}`
-  const tree = h(
+  const png = (file) => `data:image/png;base64,${readFileSync(file).toString('base64')}`
+  const page = {
+    width: 1200,
+    height: 630,
+    flexDirection: 'column',
+    justifyContent: 'space-between',
+    backgroundColor: '#fafafa',
+    color: '#111111',
+    fontFamily: 'Plex',
+    position: 'relative',
+  }
+  const bar = h('div', { position: 'absolute', left: 0, right: 0, bottom: 0, height: 12, backgroundColor: '#b34a1a' })
+  const brand = h(
     'div',
-    {
-      width: 1040,
-      height: 474,
-      flexDirection: 'column',
-      justifyContent: 'space-between',
-      backgroundColor: '#f2f3ef',
-      color: '#171b1e',
-      padding: '72px 80px',
-      fontFamily: 'Plex',
-      borderLeft: '16px solid #a33a0f',
-    },
-    h(
-      'div',
-      { alignItems: 'center', gap: '24px' },
-      h('img', { src: logo, width: 88, height: 88 }),
-      h('div', { fontSize: 36, fontWeight: 600, fontFamily: 'PlexCond' }, 'rust-anything'),
-    ),
-    h(
-      'div',
-      { flexDirection: 'column', gap: '20px' },
-      eyebrow ? h('div', { fontSize: 30, fontWeight: 500, color: '#a33a0f' }, eyebrow) : null,
-      h('div', { fontFamily: 'PlexCond', fontSize: title.length > 40 ? 70 : 88, fontWeight: 600, lineHeight: 1.05, letterSpacing: '-0.01em' }, title),
-    ),
-    h(
-      'div',
-      { fontSize: 28, fontWeight: 500, color: '#596168' },
-      'Rewrite your app in Rust, checked against the original at every step.',
-    ),
+    { alignItems: 'center', gap: '20px' },
+    h('img', { src: png(OG_LOGO), width: 72, height: 72 }),
+    h('div', { fontSize: 34, fontWeight: 600, fontFamily: 'PlexCond' }, h('span', { color: '#b34a1a' }, 'Rust'), '\u00a0Anything'),
   )
+  const url = h(
+    'div',
+    { alignSelf: 'flex-start', fontSize: 26, fontWeight: 500, backgroundColor: '#ffffff', border: '2px solid #111111', borderRadius: '12px', padding: '8px 16px' },
+    'rustanything.ai',
+  )
+  const tree = home
+    ? h(
+        'div',
+        { ...page, width: 1120, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', padding: '0 0 0 80px' },
+        h(
+          'div',
+          { flexDirection: 'column', gap: '34px', width: 740 },
+          brand,
+          h(
+            'div',
+            { flexDirection: 'column', fontFamily: 'PlexCond', fontSize: 66, fontWeight: 600, lineHeight: 1.05, letterSpacing: '-0.01em' },
+            h('div', {}, 'Rewrite your app in Rust.'),
+            h('div', { color: '#b34a1a' }, 'Prove it behaves the same.'),
+          ),
+          url,
+        ),
+        h('img', { src: png(OG_CRAB), width: 360, height: 360 }),
+        bar,
+      )
+    : h(
+        'div',
+        { ...page, width: 1040, height: 506, padding: '60px 80px 64px' },
+        brand,
+        h(
+          'div',
+          { flexDirection: 'column', gap: '18px' },
+          eyebrow ? h('div', { fontSize: 30, fontWeight: 500, color: '#555555' }, eyebrow) : null,
+          h('div', { width: 1040, fontFamily: 'PlexCond', fontSize: title.length > 30 ? 70 : 88, fontWeight: 600, lineHeight: 1.05, letterSpacing: '-0.01em' }, title),
+        ),
+        url,
+        bar,
+      )
   const svg = await satori(tree, { width: 1200, height: 630, fonts: fonts() })
   return new Resvg(svg).render().asPng()
 }
@@ -135,7 +159,7 @@ export function ogImagePlugin(groupOf) {
     apply: 'build',
     async writeBundle(options) {
       if (!isClientDir(this, options)) return
-      const pages = [{ route: '/', title: 'Rewrite your whole app in Rust', eyebrow: '' }]
+      const pages = [{ route: '/', title: 'Rewrite your whole app in Rust', eyebrow: '', home: true }]
       for (const p of docPages()) {
         if (p.route.startsWith('/docs/')) pages.push({ route: p.route, title: p.title, eyebrow: groupOf(p.route) })
       }
@@ -159,6 +183,45 @@ export function notFoundPlugin() {
         join(options.dir, '404.html'),
         readFileSync(join(WEBSITE_ROOT, 'content', '404.html'), 'utf8'),
       )
+    },
+  }
+}
+
+const SITE = 'https://rustanything.ai'
+
+export function llmsFull(order = []) {
+  const rank = new Map(order.map((path, i) => [path, i]))
+  const pages = docPages('en')
+    .filter((p) => p.route.startsWith('/docs/'))
+    .sort((a, b) => (rank.get(a.route) ?? 1e9) - (rank.get(b.route) ?? 1e9) || a.route.localeCompare(b.route))
+  const parts = pages.map((p) => {
+    const src = readFileSync(join(PAGES_DIR, 'en', `${p.route.slice(1)}.md`), 'utf8')
+    const body = expandIncludes(src.replace(/^---\n[\s\S]*?\n---\n?/, ''))
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/\]\(\//g, `](${SITE}/`)
+      .replace(/(href|src)="\//g, `$1="${SITE}/`)
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+    return `<!-- ${SITE}${p.route} -->\n\n${body}`
+  })
+  return `# Rust Anything: full documentation\n\n> Every page of ${SITE}/docs in one file. The short index is ${SITE}/llms.txt.\n\n${parts.join('\n\n---\n\n')}\n`
+}
+
+export function llmsFullPlugin(order) {
+  return {
+    name: 'rust-anything-llms-full',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.split('?')[0] !== '/llms-full.txt') return next()
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+        res.end(llmsFull(order))
+      })
+    },
+    writeBundle(options) {
+      if (!isClientDir(this, options)) return
+      const text = llmsFull(order)
+      writeFileSync(join(options.dir, 'llms-full.txt'), text)
+      console.log(`llms-full: ${text.length} chars`)
     },
   }
 }

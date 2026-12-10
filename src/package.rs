@@ -8,6 +8,9 @@
 //!   `optionalDependencies` and falls back to the original JS, one package per platform holding
 //!   one `.node`, and a workflow that builds and packs them.
 //! - wasm-bindgen: one npm package with the built `pkg/`, the same on every platform.
+//! - A CLI front door (`rust/app`) of an npm CLI: a main package whose command runs this
+//!   platform's front door binary, with the original pinned as a dependency for every case the
+//!   port does not cover, and one package per platform holding the binary (`cli.rs`).
 
 use std::path::{Component, Path, PathBuf};
 
@@ -16,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::bridge::{Kind, Manifest};
+
+mod cli;
 
 /// Written into the output folder; lists what the last run wrote, so a rerun replaces only that.
 pub const STAMP: &str = "rust-anything-package.json";
@@ -33,11 +38,37 @@ pub struct Options<'a> {
     pub dry_run: bool,
     /// napi: the module the loader requires when no binary fits the platform.
     pub fallback: Option<String>,
+    /// CLI: the commands the package installs; defaults to the package name without its scope.
+    pub bin: Vec<String>,
+    /// CLI: the original npm package the front door falls back to, as `name@version`; defaults
+    /// to the one in `node_modules` of the repository the front door belongs to.
+    pub original: Option<String>,
+}
+
+/// What a package folder holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    Napi,
+    Wasm,
+    Pyo3,
+    /// A front door's binary per platform behind an npm command.
+    Cli,
+}
+
+impl From<Kind> for Layout {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Wasm => Layout::Wasm,
+            Kind::Pyo3 => Layout::Pyo3,
+            _ => Layout::Napi,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
 pub struct Outcome {
-    pub kind: Kind,
+    pub kind: Layout,
     pub name: String,
     pub version: String,
     pub out: PathBuf,
@@ -47,6 +78,12 @@ pub struct Outcome {
     /// napi: the platform packages, `<name>-<key>`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<String>,
+    /// CLI: the commands the package installs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bin: Vec<String>,
+    /// CLI: the original the package depends on, `name@version`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original: Option<String>,
     pub files: Vec<String>,
     pub dry_run: bool,
     pub notes: Vec<String>,
@@ -55,7 +92,7 @@ pub struct Outcome {
 #[derive(Serialize, Deserialize)]
 struct Stamp {
     schema: String,
-    kind: Kind,
+    kind: Layout,
     name: String,
     version: String,
     files: Vec<String>,
@@ -142,7 +179,50 @@ pub fn host_key() -> Option<&'static str> {
 
 pub fn package(opts: &Options) -> Result<Outcome> {
     let crate_dir = std::path::absolute(opts.crate_dir)?;
+    if let Some(v) = &opts.version {
+        validate_version(v)?;
+    }
+    if cli::is_front_door(&crate_dir) {
+        return cli::package(&crate_dir, opts);
+    }
     let manifest = Manifest::load(&crate_dir)?;
+    let kind_label = match manifest.kind {
+        Kind::Napi => "napi",
+        Kind::Wasm => "wasm",
+        Kind::Pyo3 => "PyO3",
+        Kind::CAbi | Kind::Ffi => {
+            let label = manifest
+                .kind
+                .label()
+                .trim_start_matches("a ")
+                .trim_start_matches("the ");
+            bail!(
+                "package covers napi-rs, wasm-bindgen and PyO3 crates; this one is a {} crate ({label})",
+                manifest.language.name()
+            );
+        }
+    };
+    if !opts.bin.is_empty() && opts.original.is_some() {
+        bail!(
+            "--bin and --original are for CLI front doors (`rust/app`); this is a {kind_label} crate"
+        );
+    } else if !opts.bin.is_empty() {
+        bail!("--bin is for CLI front doors (`rust/app`); this is a {kind_label} crate");
+    } else if opts.original.is_some() {
+        bail!("--original is for CLI front doors (`rust/app`); this is a {kind_label} crate");
+    }
+    if opts.fallback.is_some() && manifest.kind != Kind::Napi {
+        bail!("--fallback is for napi crates; this is a {kind_label} crate");
+    }
+    let ported = crate::gate::ported_check(&crate_dir);
+    if !ported.passed && !opts.dry_run {
+        bail!(
+            "{} is not a port yet: {}. Port it, check it with `rust-anything diff {2}`, then package again",
+            crate_dir.display(),
+            ported.detail,
+            crate::app::cli_path(&crate_dir)
+        );
+    }
     let out = match &opts.out {
         Some(out) => std::path::absolute(out)?,
         None => crate_dir.join("package"),
@@ -167,17 +247,19 @@ pub fn package(opts: &Options) -> Result<Outcome> {
     let mut platforms = Vec::new();
     match manifest.kind {
         Kind::Pyo3 => {
+            validate_pypi_name(&name)?;
             let m = python_module(&manifest);
             python_files(&crate_dir, &manifest, &name, &version, &m, &out, &mut files)?;
             notes.push(format!(
-                "pip install {0} builds the wheel locally (maturin, from PyPI); `maturin build \
-                 --release` in {0} writes it to target/wheels. The wheel installs `import {m}`.",
+                "pip install {} builds the wheel locally (maturin, from PyPI); `maturin build \
+                 --release` in {} writes it to target/wheels. The wheel installs `import {m}`.",
+                crate::app::cli_path(&out),
                 out.display()
             ));
             module = Some(m);
         }
         Kind::Napi => {
-            validate_npm_name(&name)?;
+            validate_npm_name(&name, opts.name.is_some())?;
             platforms = PLATFORMS
                 .iter()
                 .map(|p| format!("{name}-{}", p.key))
@@ -187,17 +269,14 @@ pub fn package(opts: &Options) -> Result<Outcome> {
             )?;
         }
         Kind::Wasm => {
-            validate_npm_name(&name)?;
+            validate_npm_name(&name, opts.name.is_some())?;
             wasm_files(&crate_dir, &manifest, &name, &version, &mut files)?;
             notes.push(format!(
                 "npm pack {} gives one tarball that runs on every platform.",
-                out.display()
+                crate::app::cli_path(&out)
             ));
         }
-        Kind::CAbi | Kind::Ffi => bail!(
-            "package covers napi-rs, wasm-bindgen and PyO3 crates; this one is {:?}",
-            manifest.kind
-        ),
+        Kind::CAbi | Kind::Ffi => unreachable!(),
     }
     if matches!(manifest.kind, Kind::Pyo3 | Kind::Napi) {
         let (workflow, note) = workflow_file(&manifest, &name, &version, &crate_dir, &out)?;
@@ -207,50 +286,110 @@ pub fn package(opts: &Options) -> Result<Outcome> {
     notes.push("Nothing was published.".into());
     let listed: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
     if !opts.dry_run {
-        write(&out, &manifest, &name, &version, files)?;
+        write(&out, manifest.kind.into(), &name, &version, files)?;
+        if matches!(manifest.kind, Kind::Napi | Kind::Wasm) {
+            notes.push(smoke_run(&crate_dir, &manifest, &out)?);
+        } else {
+            notes.push(
+                "Not verified: the wheel was not built or run here, so the recorded cases were not replayed through it."
+                    .into(),
+            );
+        }
     }
     Ok(Outcome {
-        kind: manifest.kind,
+        kind: manifest.kind.into(),
         name,
         version,
         out,
         module,
         platforms,
+        bin: Vec::new(),
+        original: None,
         files: listed,
         dry_run: opts.dry_run,
         notes,
     })
 }
 
+fn validate_pypi_name(name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && name.len() <= 214
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .last()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if !ok {
+        bail!("invalid Python package name `{name}`: use ASCII letters, digits, `-`, `_`, or `.`");
+    }
+    Ok(())
+}
+
 fn write(
     out: &Path,
-    manifest: &Manifest,
+    kind: Layout,
     name: &str,
     version: &str,
     files: Vec<(String, Content)>,
 ) -> Result<()> {
     let stamp_path = out.join(STAMP);
+    if let Some((path, _)) = files.iter().find(|(path, _)| !safe_relative(path)) {
+        bail!("refusing to write outside package output folder: `{path}`");
+    }
+    let mut listed = Vec::new();
     if stamp_path.exists() {
         let text = std::fs::read_to_string(&stamp_path)?;
         let old: Stamp = serde_json::from_str(&text)
             .with_context(|| format!("parsing {}", stamp_path.display()))?;
-        for file in old.files {
-            let path = out.join(&file);
-            if safe_relative(&file) && path.is_file() {
+        for file in &old.files {
+            let path = out.join(file);
+            if safe_relative(file) && path.is_file() {
                 std::fs::remove_file(&path)?;
             }
         }
-    } else if out.exists() && std::fs::read_dir(out)?.next().is_some() {
+        listed = old.files;
+    } else if out.exists()
+        && std::fs::read_dir(out)
+            .with_context(|| format!("reading {}", out.display()))?
+            .next()
+            .is_some()
+    {
         bail!(
             "{} is not empty and was not written by `rust-anything package`; pass --out with an \
              empty or new folder",
             out.display()
         );
     }
+    let written: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
+    for path in &written {
+        if !listed.contains(path) {
+            listed.push(path.clone());
+        }
+    }
+    let stamp = |files: Vec<String>| -> Result<()> {
+        let stamp = Stamp {
+            schema: STAMP_SCHEMA.into(),
+            kind,
+            name: name.into(),
+            version: version.into(),
+            files,
+        };
+        std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
+        std::fs::write(&stamp_path, serde_json::to_string_pretty(&stamp)? + "\n")?;
+        Ok(())
+    };
+    stamp(listed)?;
     for (path, content) in &files {
         let target = out.join(path);
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
         }
         match content {
             Content::Text(text) => std::fs::write(&target, text),
@@ -258,15 +397,7 @@ fn write(
         }
         .with_context(|| format!("writing {}", target.display()))?;
     }
-    let stamp = Stamp {
-        schema: STAMP_SCHEMA.into(),
-        kind: manifest.kind,
-        name: name.into(),
-        version: version.into(),
-        files: files.into_iter().map(|(p, _)| p).collect(),
-    };
-    std::fs::write(&stamp_path, serde_json::to_string_pretty(&stamp)? + "\n")?;
-    Ok(())
+    stamp(written)
 }
 
 fn safe_relative(path: &str) -> bool {
@@ -275,20 +406,62 @@ fn safe_relative(path: &str) -> bool {
         .all(|c| matches!(c, Component::Normal(_)))
 }
 
-fn validate_npm_name(name: &str) -> Result<()> {
-    let bare = name
-        .strip_prefix('@')
-        .and_then(|n| n.split_once('/'))
-        .map_or(name, |(_, n)| n);
-    let ok = !bare.is_empty()
+fn validate_npm_name(name: &str, from_flag: bool) -> Result<()> {
+    // A scoped name is exactly `@scope/name`, and npm applies the `.`/`_` rule to each segment:
+    // `@x18n/.hidden`, `@x18n/_private`, `@x18n/fuzzy/extra`, `@x18n` and `@/fuzzy` are all
+    // refused at publish time, so they are refused here instead of in the generated package.
+    let (scope, bare) = match name.strip_prefix('@') {
+        Some(rest) => match rest.split_once('/') {
+            Some((scope, pkg)) => (Some(scope), pkg),
+            None => (None, ""),
+        },
+        None => (None, name),
+    };
+    let segment = |s: &str| !s.is_empty() && !s.starts_with(['.', '_']) && !s.contains(['/', '@']);
+    let ok = segment(bare)
+        && scope.is_none_or(segment)
         && name.len() <= 214
-        && !name.starts_with('.')
-        && !name.starts_with('_')
         && name.chars().all(|c| {
             c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.' | '_' | '@' | '/')
         });
     if !ok {
-        bail!("`{name}` is not a valid npm package name (lowercase, URL-safe); pass --name");
+        bail!(
+            "{} is not a valid npm package name (lowercase, URL-safe){}",
+            if from_flag {
+                format!("`--name {name}`")
+            } else {
+                format!("`{name}`")
+            },
+            if from_flag { "" } else { "; pass --name" }
+        );
+    }
+    Ok(())
+}
+
+/// `MAJOR.MINOR.PATCH` with an optional `-prerelease`, as npm's semver takes it (and PyPI
+/// accepts): no whitespace, no leading zeros in a number.
+fn validate_version(version: &str) -> Result<()> {
+    let number = |s: &str| {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s == "0" || !s.starts_with('0'))
+    };
+    let (core, pre) = match version.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (version, None),
+    };
+    let parts: Vec<&str> = core.split('.').collect();
+    let ok = parts.len() == 3
+        && parts.iter().all(|p| number(p))
+        && pre.is_none_or(|pre| {
+            pre.split('.').all(|id| {
+                !id.is_empty()
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    && (!id.bytes().all(|b| b.is_ascii_digit()) || number(id))
+            })
+        });
+    if !ok {
+        bail!(
+            "`--version {version}` is not a valid package version (MAJOR.MINOR.PATCH, e.g. 1.2.0)"
+        );
     }
     Ok(())
 }
@@ -300,20 +473,30 @@ pub fn original_version(manifest: &Manifest) -> Option<String> {
     let unit = root.join(manifest.unit.trim_end_matches('/'));
     match manifest.language {
         crate::lang::Lang::Python => python_version(root, &unit),
-        _ => {
-            let mut dir = unit.parent()?.to_path_buf();
-            loop {
-                let pkg = dir.join("package.json");
-                if let Ok(text) = std::fs::read_to_string(&pkg)
-                    && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
-                    && let Some(v) = value["version"].as_str()
-                {
-                    return Some(v.to_string());
-                }
-                if dir == *root || !dir.pop() || !dir.starts_with(root) {
-                    return None;
-                }
-            }
+        _ => package_json_field(root, unit.parent()?, |v| {
+            v["version"].as_str().map(str::to_string)
+        }),
+    }
+}
+
+/// What `read` takes from the nearest `package.json` that holds it, walking up from `start` to
+/// `root`.
+pub fn package_json_field(
+    root: &Path,
+    start: &Path,
+    read: impl Fn(&serde_json::Value) -> Option<String>,
+) -> Option<String> {
+    let mut dir = start.to_path_buf();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(dir.join("package.json"))
+            && let Ok(value) =
+                serde_json::from_str::<serde_json::Value>(crate::lang::without_bom(&text))
+            && let Some(v) = read(&value)
+        {
+            return Some(v);
+        }
+        if dir == *root || !dir.pop() || !dir.starts_with(root) {
+            return None;
         }
     }
 }
@@ -414,7 +597,7 @@ fn python_files(
         bail!(
             "{} has no __init__.py; run `rust-anything refresh {}`",
             wrapper.display(),
-            crate_dir.display()
+            crate::app::cli_path(crate_dir)
         );
     }
     let cargo =
@@ -460,14 +643,20 @@ fn python_files(
 }
 
 fn pyproject(manifest: &Manifest, name: &str, version: &str, module: &str) -> String {
+    let pkg_name = toml_edit::Value::from(name);
+    let pkg_version = toml_edit::Value::from(version);
+    let desc = toml_edit::Value::from(format!(
+        "Rust port of `{}`, generated by rust-anything",
+        manifest.unit
+    ));
+    let mod_name = toml_edit::Value::from(format!("{module}._native"));
     format!(
         "[build-system]\nrequires = [\"maturin>=1.7,<2\"]\nbuild-backend = \"maturin\"\n\n\
-         [project]\nname = \"{name}\"\nversion = \"{version}\"\n\
-         description = \"Rust port of `{unit}`, generated by rust-anything\"\n\
+         [project]\nname = {pkg_name}\nversion = {pkg_version}\n\
+         description = {desc}\n\
          requires-python = \">=3.9\"\n\
          classifiers = [\"Programming Language :: Rust\", \"Programming Language :: Python :: Implementation :: CPython\"]\n\n\
-         [tool.maturin]\nbindings = \"pyo3\"\nmodule-name = \"{module}._native\"\npython-source = \"python\"\n",
-        unit = manifest.unit
+         [tool.maturin]\nbindings = \"pyo3\"\nmodule-name = {mod_name}\npython-source = \"python\"\n"
     )
 }
 
@@ -486,14 +675,14 @@ fn napi_files(
     let index = std::fs::read_to_string(crate_dir.join("index.cjs")).with_context(|| {
         format!(
             "reading index.cjs (run `rust-anything refresh {}`)",
-            crate_dir.display()
+            crate::app::cli_path(crate_dir)
         )
     })?;
     let load = format!("require('./{lib}.node')");
     if !index.contains(&load) {
         bail!(
             "index.cjs does not load `./{lib}.node`; run `rust-anything refresh {}` to regenerate it",
-            crate_dir.display()
+            crate::app::cli_path(crate_dir)
         );
     }
     files.push((
@@ -576,19 +765,20 @@ fn napi_files(
                     "{} is older than the crate's sources; run `rust-anything build {}` and \
                      package again",
                     built.display(),
-                    crate_dir.display()
+                    crate::app::cli_path(crate_dir)
                 ));
             }
             notes.push(format!(
-                "This machine's binary is in npm/{key}/. To try it: npm pack {0}/npm/{key} and \
-                 npm pack {0}, then npm install both tarballs.",
-                out.display()
+                "This machine's binary is in npm/{key}/. To try it: npm pack {} and \
+                 npm pack {}, then npm install both tarballs.",
+                crate::app::cli_path(out.join("npm").join(key)),
+                crate::app::cli_path(out)
             ));
         }
         Some(_) => notes.push(format!(
             "No {lib}.node in the crate: run `rust-anything build {}` and package again to try \
              the package on this machine.",
-            crate_dir.display()
+            crate::app::cli_path(crate_dir)
         )),
         None => {}
     }
@@ -640,16 +830,29 @@ fn original_fallback(manifest: &Manifest) -> Result<(String, PathBuf), String> {
 }
 
 fn index_cjs(name: &str, fallback: Option<&str>) -> String {
+    let no_build = |extra: &str| {
+        format!(
+            "throw new Error(\n      `{name} has no Rust build for ${{key}}{extra} (built for: ${{supported.join(', ')}})` +\n        (errors.length ? `:\\n${{errors.join('\\n')}}` : '')\n    )"
+        )
+    };
     let otherwise = match fallback {
-        Some(spec) => format!("  module.exports = require({})\n", js_string(spec)),
-        None => format!(
-            "  throw new Error(\n    `{name} has no Rust build for ${{key}} (built for: ${{supported.join(', ')}})` +\n      (errors.length ? `:\\n${{errors.join('\\n')}}` : '')\n  )\n"
+        Some(spec) => format!(
+            "if (process.env.RUST_ANYTHING_DEBUG) console.error(`{name}: using the original, not Rust (${{key}}${{errors.length ? ': ' + errors.join('; ') : ''}})`)\n    module.exports = require({})\n    backend = 'original'",
+            js_string(spec)
         ),
+        None => no_build(""),
     };
     format!(
         "'use strict'\n// Generated by `rust-anything package`: the Rust port for this platform, or the original.\n\
+         // RUST_ANYTHING_MODE=old runs the original, =new never falls back to it (it throws instead),\n\
+         // and module.rustAnythingBackend says which one answered.\n\
          const {{ load, supported }} = require('./native.cjs')\nconst {{ binding, key, errors }} = load()\n\
-         if (binding && process.env.RUST_ANYTHING_MODE !== 'old') {{\n  module.exports = require('./binding.cjs')\n}} else {{\n{otherwise}}}\n"
+         const mode = process.env.RUST_ANYTHING_MODE\nlet backend = 'rust'\n\
+         if (binding && mode !== 'old') {{\n  module.exports = require('./binding.cjs')\n}} else {{\n  \
+         if (mode === 'new') {{\n    {}\n  }}\n  {otherwise}\n}}\n\
+         module.rustAnythingBackend = backend\n\
+         try {{\n  Object.defineProperty(module.exports, Symbol.for('rust-anything.backend'), {{ value: backend }})\n}} catch {{}}\n",
+        no_build(" and RUST_ANYTHING_MODE=new does not fall back to the original")
     )
 }
 
@@ -698,6 +901,69 @@ module.exports = {{ load, key, supported }}
     )
 }
 
+/// Runs the recorded cases through the package that was just written, with its loader forbidden
+/// to fall back to the original (`RUST_ANYTHING_MODE=new`): a package that only works because the
+/// original answers fails here. Returns the note to print, and an error when a case differs.
+fn smoke_run(crate_dir: &Path, manifest: &Manifest, out: &Path) -> Result<String> {
+    use crate::harness::{DiffOptions, diff_exact};
+    if !crate_dir.join(crate::harness::CASES).is_file() {
+        return Ok(format!(
+            "Not verified: {0} has no recorded cases, so nothing was run through the package; run `rust-anything record {1}` and package again.",
+            crate_dir.display(),
+            crate::app::cli_path(crate_dir)
+        ));
+    }
+    if manifest.kind == Kind::Napi {
+        let lib = manifest.lib_name();
+        let has_binary =
+            host_key().is_some_and(|key| out.join(format!("npm/{key}/{lib}.{key}.node")).is_file());
+        if !has_binary {
+            return Ok(format!(
+                "Not verified: the package holds no binary for this machine, so the recorded cases were not run through it; `rust-anything build {}` and package again.",
+                crate::app::cli_path(crate_dir)
+            ));
+        }
+    }
+    let scratch = crate::app::temp_dir("package-smoke")?;
+    let preload = scratch.join("mode-new.cjs");
+    std::fs::write(&preload, "process.env.RUST_ANYTHING_MODE = 'new'\n")?;
+    let node_args = vec!["-r".to_string(), preload.to_string_lossy().into_owned()];
+    let module = out.join("index.cjs");
+    let result = diff_exact(&DiffOptions {
+        crate_dir,
+        module: Some(&module),
+        ignore_key_order: false,
+        node_args: &node_args,
+        float_tolerance: None,
+    });
+    let _ = std::fs::remove_dir_all(&scratch);
+    let outcome = result.with_context(|| {
+        format!(
+            "running the recorded cases through {}: the package does not load without the original",
+            module.display()
+        )
+    })?;
+    if outcome.total == 0 || outcome.failed > 0 || !outcome.missing.is_empty() {
+        bail!(
+            "the package answers {} of {} recorded cases differently from the original{}: run `rust-anything diff {} --module {}` for the first differences, fix the port and package again",
+            outcome.failed,
+            outcome.total,
+            if outcome.missing.is_empty() {
+                String::new()
+            } else {
+                format!(" and lacks {}", outcome.missing.join(", "))
+            },
+            crate::app::cli_path(crate_dir),
+            crate::app::cli_path(module)
+        );
+    }
+    Ok(format!(
+        "Verified: all {} recorded cases ran through {} with no fallback to the original (RUST_ANYTHING_MODE=new).",
+        outcome.total,
+        module.display()
+    ))
+}
+
 fn js_string(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "''".into())
 }
@@ -715,7 +981,7 @@ fn wasm_files(
         bail!(
             "no wasm build in {}; run `rust-anything build {}` first",
             pkg.display(),
-            crate_dir.display()
+            crate::app::cli_path(crate_dir)
         );
     }
     files.push((
@@ -1007,6 +1273,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_run_that_stops_halfway_leaves_a_folder_the_next_run_takes_over() {
+        let out = crate::app::temp_dir("package-halfway").unwrap().join("pkg");
+        let files = |copy: &str| {
+            vec![
+                (
+                    "Cargo.toml".to_string(),
+                    Content::Text("[package]\n".into()),
+                ),
+                (
+                    "src/lib.rs".to_string(),
+                    Content::Copy(out.with_file_name(copy)),
+                ),
+                ("README.md".to_string(), Content::Text("x\n".into())),
+            ]
+        };
+        std::fs::write(out.with_file_name("lib.rs"), "fn f() {}\n").unwrap();
+        assert!(write(&out, Layout::Napi, "x", "1.0.0", files("missing.rs")).is_err());
+        assert!(out.join("Cargo.toml").is_file());
+
+        write(&out, Layout::Napi, "x", "1.0.0", files("lib.rs")).unwrap();
+        let stamp: Stamp =
+            serde_json::from_str(&std::fs::read_to_string(out.join(STAMP)).unwrap()).unwrap();
+        assert_eq!(stamp.files, ["Cargo.toml", "src/lib.rs", "README.md"]);
+        assert_eq!(
+            std::fs::read_to_string(out.join("src/lib.rs")).unwrap(),
+            "fn f() {}\n"
+        );
+
+        std::fs::write(out.join("mine.txt"), "user\n").unwrap();
+        write(&out, Layout::Napi, "x", "1.0.0", files("lib.rs")).unwrap();
+        assert!(out.join("mine.txt").is_file());
+        std::fs::remove_dir_all(out.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn package_names_an_output_path_blocked_by_a_file() {
+        let dir = crate::app::temp_dir("package-blocked-output").unwrap();
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, "notes\n").unwrap();
+        let child = file.join("pkg");
+        let read = write(&file, Layout::Napi, "x", "1.0.0", vec![]).unwrap_err();
+        let create = write(&child, Layout::Napi, "x", "1.0.0", vec![]).unwrap_err();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            read.to_string()
+                .contains(&format!("reading {}", file.display())),
+            "{read:#}"
+        );
+        assert!(
+            create
+                .to_string()
+                .contains(&format!("creating {}", child.display())),
+            "{create:#}"
+        );
+    }
+
+    #[test]
     fn relative_paths() {
         assert_eq!(
             relative(Path::new("/r/a/package"), Path::new("/r/a")).as_deref(),
@@ -1024,10 +1347,49 @@ mod tests {
 
     #[test]
     fn npm_names() {
-        assert!(validate_npm_name("fuzzy-rs").is_ok());
-        assert!(validate_npm_name("@x18n/fuzzy").is_ok());
-        assert!(validate_npm_name("Fuzzy").is_err());
-        assert!(validate_npm_name("@x18n/").is_err());
+        assert!(validate_npm_name("fuzzy-rs", true).is_ok());
+        assert!(validate_npm_name("@x18n/fuzzy", true).is_ok());
+        assert!(validate_npm_name("Fuzzy", true).is_err());
+        assert!(validate_npm_name("@x18n/", true).is_err());
+        // npm applies the `.`/`_` rule to each segment, and a scope is `@scope/name` exactly.
+        assert!(validate_npm_name("@x18n/.hidden", true).is_err());
+        assert!(validate_npm_name("@x18n/_private", true).is_err());
+        assert!(validate_npm_name("@x18n/fuzzy/extra", true).is_err());
+        assert!(validate_npm_name("@x18n", true).is_err());
+        assert!(validate_npm_name("@/fuzzy", true).is_err());
+        assert!(validate_npm_name("fuzzy/extra", true).is_err());
+        assert!(validate_npm_name("fuzzy@1", true).is_err());
+        assert!(validate_npm_name("@x18n/fuzzy@1", true).is_err());
+        let from_flag = validate_npm_name("Calc", true).unwrap_err().to_string();
+        assert!(from_flag.starts_with("`--name Calc` is not"), "{from_flag}");
+        assert!(!from_flag.contains("pass --name"), "{from_flag}");
+        let from_crate = validate_npm_name("Calc", false).unwrap_err().to_string();
+        assert!(from_crate.ends_with("; pass --name"), "{from_crate}");
+    }
+
+    #[test]
+    fn package_versions() {
+        for ok in ["1.2.3", "0.1.0", "1.2.3-beta.1", "10.0.0-rc-1", "1.0.0-0"] {
+            assert!(validate_version(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "bogus",
+            "1.0",
+            " 1.0.0",
+            "1.0.0 ",
+            "1.2.3.4",
+            "01.2.3",
+            "1.2.3-",
+            "1.2.3-beta..1",
+            "1.2.3-01",
+            "v1.2.3",
+        ] {
+            assert!(validate_version(bad).is_err(), "{bad:?}");
+        }
+        let refused = validate_version("2.0").unwrap_err().to_string();
+        assert!(refused.starts_with("`--version 2.0` is not"), "{refused}");
+        assert!(!refused.contains("pass --version"), "{refused}");
     }
 
     #[test]

@@ -192,18 +192,18 @@ fn native(p: &Param) -> &str {
     p.native_type.as_deref().unwrap_or("int")
 }
 
-const KEYWORDS: &[&str] = &[
-    "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for",
-    "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
-    "static", "struct", "trait", "true", "type", "unsafe", "use", "where", "while", "async",
-    "await", "dyn", "abstract", "become", "box", "do", "final", "macro", "override", "priv",
-    "typeof", "unsized", "virtual", "yield", "try", "gen",
-];
-
 /// A parameter name as a Rust identifier (`in` becomes `r#in`).
 fn ident(name: &str) -> String {
-    if KEYWORDS.contains(&name) {
-        format!("r#{name}")
+    crate::bridge::rust_ident(name)
+}
+
+/// A C function's name as a Rust identifier: `r#mod` for a keyword, which still exports the symbol
+/// `mod`. Names `rust_ident` would rename (`self` to `self_`) are kept as written, since a renamed
+/// function would export another symbol.
+fn fn_ident(name: &str) -> String {
+    let id = ident(name);
+    if id.starts_with("r#") {
+        id
     } else {
         name.to_string()
     }
@@ -232,8 +232,14 @@ fn inner(c_type: &str) -> String {
 
 /// A C declaration of `name` with type `c_type` (`const uint8_t *in`).
 pub fn c_decl(c_type: &str, name: &str) -> String {
-    let stars = c_type.matches('*').count();
     let base = c_type.trim_end_matches(['*', ' ']);
+    let stars = c_type
+        .trim_end()
+        .chars()
+        .rev()
+        .take_while(|c| *c == '*' || *c == ' ')
+        .filter(|c| *c == '*')
+        .count();
     if stars == 0 {
         format!("{base} {name}")
     } else {
@@ -334,7 +340,12 @@ pub fn port_rs(m: &Manifest) -> String {
                 f.params[i].name
             );
         }
-        let _ = writeln!(out, "pub fn {}({}){ret} {{", f.name, params.join(", "));
+        let _ = writeln!(
+            out,
+            "pub fn {}({}){ret} {{",
+            fn_ident(&f.name),
+            params.join(", ")
+        );
         let names: Vec<String> = shown
             .iter()
             .map(|p| format!("&{}", ident(&p.name)))
@@ -488,12 +499,12 @@ pub fn lib_rs(m: &Manifest, port: &str) -> String {
                 r#"
     /// A `const` byte pointer and its length as a slice; empty for `NULL` or a zero length.
     pub(super) fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-        if ptr.is_null() || len == 0 {
+        if ptr.is_null() || len == 0 || len > isize::MAX as usize {
             return &[];
         }
 
         // SAFETY: the C API passes `len` readable bytes at `ptr` that stay valid for the call;
-        // NULL is handled above.
+        // NULL and lengths above `isize::MAX` are handled above.
         unsafe { std::slice::from_raw_parts(ptr, len) }
     }
 "#,
@@ -504,12 +515,12 @@ pub fn lib_rs(m: &Manifest, port: &str) -> String {
                 r#"
     /// A writable byte pointer and its size as a slice; empty for `NULL` or a zero size.
     pub(super) fn bytes_mut<'a>(ptr: *mut u8, len: usize) -> &'a mut [u8] {
-        if ptr.is_null() || len == 0 {
+        if ptr.is_null() || len == 0 || len > isize::MAX as usize {
             return &mut [];
         }
 
         // SAFETY: the C API passes `len` writable bytes at `ptr`, used by nothing else during the
-        // call; NULL is handled above.
+        // call; NULL and lengths above `isize::MAX` are handled above.
         unsafe { std::slice::from_raw_parts_mut(ptr, len) }
     }
 "#,
@@ -616,7 +627,7 @@ pub fn lib_rs(m: &Manifest, port: &str) -> String {
             })
             .collect();
         let ret = ret_type(f).map(|r| format!(" -> {r}")).unwrap_or_default();
-        let call = format!("port::{}({})", f.name, args.join(", "));
+        let call = format!("port::{}({})", fn_ident(&f.name), args.join(", "));
         let body = match returns_into(f) {
             Some(i) => {
                 let target = ident(&f.params[i].name);
@@ -683,13 +694,14 @@ pub fn lib_rs(m: &Manifest, port: &str) -> String {
             "\n/// `{prototype}` (`{}:{}`).\n\
              #[cfg(not(feature = \"shadow\"))]\n\
              // SAFETY: exported under the C name it replaces: link it instead of the original object.\n\
-             #[unsafe(no_mangle)]\npub extern \"C\" fn {name}({params}){ret} {{\n    {body}\n}}\n\n\
+             #[unsafe(no_mangle)]\npub extern \"C\" fn {rust_name}({params}){ret} {{\n    {body}\n}}\n\n\
              /// `{name}` as `rust_anything_{name}`, for shadow builds beside the original.\n\
              // SAFETY: a name no C code defines.\n\
              #[unsafe(no_mangle)]\npub extern \"C\" fn rust_anything_{name}({params}){ret} {{\n    {body}\n}}",
             f.file,
             f.line,
             name = f.name,
+            rust_name = fn_ident(&f.name),
             params = params.join(", "),
         );
     }
@@ -734,6 +746,17 @@ fn c_len_of(f: &ExportedFn, i: usize) -> String {
         )
 }
 
+/// A name for a local of the shadow wrapper: `want`, and then `_`s, until no parameter of `f` is
+/// spelled like it. The wrapper's locals share their scope with the parameters it takes, so a
+/// function with a parameter named `expected` would otherwise redeclare the wrapper's `expected`.
+fn shadow_local(f: &ExportedFn, want: String) -> String {
+    let mut name = want;
+    while f.params.iter().any(|p| p.name == name) {
+        name.push('_');
+    }
+    name
+}
+
 /// A C shadow file: each function calls the original (compiled renamed) and the Rust port.
 /// The port gets copies of what the function writes, so the caller sees the original's writes
 /// once, and both are compared.
@@ -760,56 +783,74 @@ pub fn shadow_c(m: &Manifest) -> String {
             c_prototype(f, &format!("{}__original", f.name)),
             c_prototype(f, &format!("rust_anything_{}", f.name))
         );
+        let differ = shadow_local(f, "differ".to_string());
+        let expected = shadow_local(f, "expected".to_string());
+        let actual = shadow_local(f, "actual".to_string());
+        let copy = |p: &Param| shadow_local(f, format!("copy_{}", p.name));
         let mut before = String::new();
+        let mut rebase = String::new();
         let mut after = String::new();
+        let mut frees = String::new();
         let mut rust_args = Vec::new();
         for (i, p) in f.params.iter().enumerate() {
             match kind(p) {
                 CKind::Buffer => {
                     let len = c_len_of(f, i);
+                    let size = shadow_local(f, format!("len_{}", p.name));
+                    let copied = copy(p);
                     let _ = writeln!(
                         before,
-                        "    size_t len_{n} = {len};\n    unsigned char *copy_{n} = len_{n} ? malloc(len_{n}) : NULL;\n    \
-                         if (copy_{n}) memcpy(copy_{n}, {n}, len_{n});",
+                        "    size_t {size} = {len};\n    unsigned char *{copied} = ({n} && {size}) ? malloc({size}) : NULL;\n    \
+                         if ({copied}) memcpy({copied}, {n}, {size});",
                         n = p.name
                     );
                     let _ = writeln!(
                         after,
-                        "    if (copy_{n} && memcmp(copy_{n}, {n}, len_{n}) != 0) differ = 1;\n    free(copy_{n});",
+                        "    if ({n} && {copied} && memcmp({copied}, {n}, {size}) != 0) {differ} = 1;",
                         n = p.name
                     );
-                    rust_args.push(format!("({})copy_{}", native(p), p.name));
+                    let _ = writeln!(frees, "    free({copied});");
+                    rust_args.push(format!("({}){copied}", native(p)));
                 }
                 CKind::Out => {
                     let ty = pointee(native(p));
-                    let _ = writeln!(before, "    {ty} copy_{n} = {n} ? *{n} : 0;", n = p.name);
+                    let copied = copy(p);
+                    let _ = writeln!(before, "    {ty} {copied} = {n} ? *{n} : 0;", n = p.name);
                     let _ = writeln!(
                         after,
-                        "    if ({n} && memcmp(&copy_{n}, {n}, sizeof copy_{n}) != 0) differ = 1;",
+                        "    if ({n} && memcmp(&{copied}, {n}, sizeof {copied}) != 0) {differ} = 1;",
                         n = p.name
                     );
-                    rust_args.push(format!("{n} ? &copy_{n} : NULL", n = p.name));
+                    rust_args.push(format!("{n} ? &{copied} : NULL", n = p.name));
                 }
                 CKind::OutPtr(t) => {
                     let target = &f.params[t];
+                    let copied = copy(p);
                     let base = if kind(target) == CKind::Buffer {
-                        format!("copy_{}", target.name)
+                        let target_copy = copy(target);
+                        let _ = writeln!(
+                            rebase,
+                            "    if ({copied} && {target_copy}) {copied} = ({ty})((unsigned char *){target_copy} + ((const char *){copied} - (const char *){t}));",
+                            t = target.name,
+                            ty = inner(native(p))
+                        );
+                        target_copy
                     } else {
                         target.name.clone()
                     };
                     let _ = writeln!(
                         before,
                         "    {} = {n} ? *{n} : NULL;",
-                        c_decl(&inner(native(p)), &format!("copy_{}", p.name)),
+                        c_decl(&inner(native(p)), &copied),
                         n = p.name
                     );
                     let _ = writeln!(
                         after,
-                        "    if ({n} && ((*{n} == NULL) != (copy_{n} == NULL) || (*{n} && (const char *)*{n} - (const char *){t} != (const char *)copy_{n} - (const char *){base}))) differ = 1;",
+                        "    if ({n} && ((*{n} == NULL) != ({copied} == NULL) || (*{n} && (const char *)*{n} - (const char *){t} != (const char *){copied} - (const char *){base}))) {differ} = 1;",
                         n = p.name,
                         t = target.name
                     );
-                    rust_args.push(format!("{n} ? &copy_{n} : NULL", n = p.name));
+                    rust_args.push(format!("{n} ? &{copied} : NULL", n = p.name));
                 }
                 _ => rust_args.push(p.name.clone()),
             }
@@ -828,13 +869,13 @@ pub fn shadow_c(m: &Manifest) -> String {
             Some(i) => {
                 let target = &f.params[i];
                 let base = if kind(target) == CKind::Buffer {
-                    format!("(const char *)copy_{}", target.name)
+                    format!("(const char *){}", copy(target))
                 } else {
                     format!("(const char *){}", target.name)
                 };
                 format!(
-                    "    if ((expected == NULL) != (actual == NULL) || (expected && (const char *)expected - (const char *){} != (const char *)actual - {base})) differ = 1;\n",
-                    target.name
+                    "    if (({expected} == NULL) != ({actual} == NULL) || ({expected} && (const char *){expected} - (const char *){t} != (const char *){actual} - {base})) {differ} = 1;\n",
+                    t = target.name
                 )
             }
             None => match c_struct(&f.returns) {
@@ -843,12 +884,14 @@ pub fn shadow_c(m: &Manifest) -> String {
                     .iter()
                     .map(|(_, n)| {
                         format!(
-                            "    if (memcmp(&expected.{n}, &actual.{n}, sizeof expected.{n}) != 0) differ = 1;\n"
+                            "    if (memcmp(&{expected}.{n}, &{actual}.{n}, sizeof {expected}.{n}) != 0) {differ} = 1;\n"
                         )
                     })
                     .collect(),
                 None => {
-                    "    if (memcmp(&expected, &actual, sizeof expected) != 0) differ = 1;\n".into()
+                    format!(
+                        "    if (memcmp(&{expected}, &{actual}, sizeof {expected}) != 0) {differ} = 1;\n"
+                    )
                 }
             },
         };
@@ -862,21 +905,21 @@ pub fn shadow_c(m: &Manifest) -> String {
             (
                 format!(
                     "    {} = {}__original({args});\n",
-                    c_decl(ret, "expected"),
+                    c_decl(ret, &expected),
                     f.name
                 ),
                 format!(
                     "    {} = rust_anything_{}({rust_args});\n",
-                    c_decl(ret, "actual"),
+                    c_decl(ret, &actual),
                     f.name
                 ),
-                "    return expected;\n".to_string(),
+                format!("    return {expected};\n"),
             )
         };
         let _ = writeln!(
             out,
-            "{prototype} {{\n    int differ = 0;\n{before}{call_original}{call_rust}{compare_ret}{after}\
-             \x20   rust_anything_shadow_calls++;\n    if (differ) {{\n\
+            "{prototype} {{\n    int {differ} = 0;\n{before}{rebase}{call_original}{call_rust}{compare_ret}{after}{frees}\
+             \x20   rust_anything_shadow_calls++;\n    if ({differ}) {{\n\
              \x20       rust_anything_shadow_mismatches++;\n        if (rust_anything_shadow_mismatches <= 10)\n\
              \x20           fprintf(stderr, \"[rust-anything] mismatch in {name}\\n\");\n    }}\n{give}}}\n",
             name = f.name
@@ -904,4 +947,283 @@ pub fn cargo_toml(m: &Manifest) -> String {
          [profile.release]\nlto = true\n\n[lints.clippy]\nall = {{ level = \"warn\", priority = -1 }}\n\n[lints.rust]\nunused_lifetimes = \"warn\"\ntrivial_numeric_casts = \"warn\"\n",
         m.crate_name, m.unit
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shadow_gives_the_port_a_cursor_into_its_own_copy() {
+        let source = "int adv(char *buf, int size, char **cur) {\n    if (!cur || !*cur) return -1;\n    \
+                      char c = **cur;\n    (*cur)++;\n    return c;\n}\n";
+        let m = Manifest {
+            schema: String::new(),
+            root: std::path::PathBuf::new(),
+            root_written: None,
+            unit: "adv.c".into(),
+            language: crate::lang::Lang::C,
+            kind: crate::bridge::Kind::CAbi,
+            crate_name: "adv-rs".into(),
+            exports: crate::lang::c::exports("adv.c", source),
+            classes: Vec::new(),
+            js_only: Vec::new(),
+            batches: Vec::new(),
+            allocator: Default::default(),
+            float_tolerance: None,
+            ignore_key_order: false,
+            messages: false,
+            end_state: None,
+            domain: Default::default(),
+        };
+        let shadow = shadow_c(&m);
+        let free = shadow.find("free(copy_buf)").unwrap();
+        let cursor = shadow
+            .find("(const char *)copy_cur - (const char *)copy_buf")
+            .unwrap();
+        assert!(cursor < free, "{shadow}");
+        if !std::process::Command::new("cc")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("rust-anything-c-shadow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("adv.c"), source).unwrap();
+        std::fs::write(dir.join("shadow.c"), &shadow).unwrap();
+        std::fs::write(
+            dir.join("port.c"),
+            "#include <stdlib.h>\nint rust_anything_adv(char *buf, int size, char **cur) {\n    \
+             if (!cur || !*cur) return -1;\n    if (*cur < buf || *cur >= buf + size) abort();\n    \
+             char c = **cur;\n    (*cur)++;\n    return c;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("main.c"),
+            "#include <stdio.h>\nint adv(char *buf, int size, char **cur);\n\
+             extern long rust_anything_shadow_calls, rust_anything_shadow_mismatches;\n\
+             int main(void) {\n    char b[8] = \"abcdefg\";\n    char *p = b + 2;\n    int r = adv(b, 8, &p);\n    \
+             printf(\"%c %ld %ld %ld\\n\", r, (long)(p - b), rust_anything_shadow_calls, rust_anything_shadow_mismatches);\n    \
+             return 0;\n}\n",
+        )
+        .unwrap();
+        let built = std::process::Command::new("cc")
+            .current_dir(&dir)
+            .args(["-c", "-Dadv=adv__original", "adv.c", "-o", "adv.o"])
+            .status()
+            .unwrap();
+        assert!(built.success());
+        let built = std::process::Command::new("cc")
+            .current_dir(&dir)
+            .args(["main.c", "shadow.c", "port.c", "adv.o", "-o", "app"])
+            .status()
+            .unwrap();
+        assert!(built.success());
+        let out = std::process::Command::new(dir.join("app"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.status);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "c 3 1 0\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_shadow_keeps_its_locals_out_of_the_parameters_way() {
+        // A parameter may be spelled like one of the wrapper's own locals: `expected`, `actual`
+        // and `differ`, or `len_buf` for the length of `buf`. The wrapper's locals share their
+        // scope with the parameters it takes, so each takes a `_` until the signature frees it.
+        let source = "int compare(const char *expected, const char *actual, int *differ) {\n    \
+                      *differ = 0;\n    return (int)(expected[0] - actual[0]);\n}\n\n\
+                      int encode(char *buf, int len_buf) {\n    for (int i = 0; i < len_buf; i++)\n        \
+                      buf[i] = 'a';\n    return len_buf;\n}\n";
+        let m = Manifest {
+            schema: String::new(),
+            root: std::path::PathBuf::new(),
+            root_written: None,
+            unit: "conv.c".into(),
+            language: crate::lang::Lang::C,
+            kind: crate::bridge::Kind::CAbi,
+            crate_name: "conv-rs".into(),
+            exports: crate::lang::c::exports("conv.c", source),
+            classes: Vec::new(),
+            js_only: Vec::new(),
+            batches: Vec::new(),
+            allocator: Default::default(),
+            float_tolerance: None,
+            ignore_key_order: false,
+            messages: false,
+            end_state: None,
+            domain: Default::default(),
+        };
+        let shadow = shadow_c(&m);
+        assert!(shadow.contains("int differ_ = 0;"), "{shadow}");
+        assert!(
+            shadow.contains("int expected_ = compare__original("),
+            "{shadow}"
+        );
+        assert!(
+            shadow.contains("int actual_ = rust_anything_compare("),
+            "{shadow}"
+        );
+        assert!(shadow.contains("size_t len_buf_ = "), "{shadow}");
+        if !std::process::Command::new("cc")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("rust-anything-c-locals-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("conv.c"), source).unwrap();
+        std::fs::write(dir.join("shadow.c"), &shadow).unwrap();
+        std::fs::write(
+            dir.join("port.c"),
+            "int rust_anything_compare(const char *expected, const char *actual, int *differ) {\n    \
+             if (differ) *differ = 0;\n    return (int)(expected[0] - actual[0]);\n}\n\
+             int rust_anything_encode(char *buf, int len_buf) {\n    \
+             for (int i = 0; i < len_buf; i++) buf[i] = 'a';\n    return len_buf;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("main.c"),
+            "#include <stdio.h>\nint compare(const char *expected, const char *actual, int *differ);\n\
+             int encode(char *buf, int len_buf);\n\
+             extern long rust_anything_shadow_calls, rust_anything_shadow_mismatches;\n\
+             int main(void) {\n    char b[8] = \"xyz\";\n    int differ = 9;\n    \
+             int r = compare(\"a\", \"b\", &differ);\n    int e = encode(b, 3);\n    \
+             printf(\"%d %d %d %ld %ld\\n\", r, differ, e, rust_anything_shadow_calls, rust_anything_shadow_mismatches);\n    \
+             return 0;\n}\n",
+        )
+        .unwrap();
+        let built = std::process::Command::new("cc")
+            .current_dir(&dir)
+            .args([
+                "-c",
+                "-Dcompare=compare__original",
+                "-Dencode=encode__original",
+                "conv.c",
+                "-o",
+                "conv.o",
+            ])
+            .status()
+            .unwrap();
+        assert!(built.success());
+        let built = std::process::Command::new("cc")
+            .current_dir(&dir)
+            .args(["main.c", "shadow.c", "port.c", "conv.o", "-o", "app"])
+            .status()
+            .unwrap();
+        assert!(built.success());
+        let out = std::process::Command::new(dir.join("app"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.status);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "-1 0 3 2 0\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_function_named_like_a_rust_keyword_gets_a_raw_identifier() {
+        let m = Manifest {
+            schema: String::new(),
+            root: std::path::PathBuf::new(),
+            root_written: None,
+            unit: "m.c".into(),
+            language: crate::lang::Lang::C,
+            kind: crate::bridge::Kind::CAbi,
+            crate_name: "m-rs".into(),
+            exports: crate::lang::c::exports("m.c", "int mod(int a, int b) { return a % b; }"),
+            classes: Vec::new(),
+            js_only: Vec::new(),
+            batches: Vec::new(),
+            allocator: Default::default(),
+            float_tolerance: None,
+            ignore_key_order: false,
+            messages: false,
+            end_state: None,
+            domain: Default::default(),
+        };
+        let port = port_rs(&m);
+        assert!(port.contains("pub fn r#mod("), "{port}");
+        let lib = lib_rs(&m, &port);
+        assert!(lib.contains("pub extern \"C\" fn r#mod("), "{lib}");
+        assert!(lib.contains("port::r#mod("), "{lib}");
+        assert!(!lib.contains("port::mod("), "{lib}");
+        assert!(lib.contains("fn rust_anything_mod("), "{lib}");
+    }
+
+    #[test]
+    fn test_pointee() {
+        // Scalar
+        assert_eq!(pointee("int"), "int");
+        assert_eq!(pointee("uint32_t"), "uint32_t");
+
+        // One pointer
+        assert_eq!(pointee("int *"), "int");
+
+        // Two pointers
+        assert_eq!(pointee("char **"), "char");
+
+        // Const
+        assert_eq!(pointee("const uint8_t *"), "uint8_t");
+        assert_eq!(pointee("const char **"), "char");
+
+        // Void *
+        assert_eq!(pointee("void *"), "void");
+        assert_eq!(pointee("const void *"), "void");
+    }
+
+    #[test]
+    fn test_inner() {
+        // Scalar
+        assert_eq!(inner("int"), "int");
+
+        // One pointer
+        assert_eq!(inner("int *"), "int");
+
+        // Two pointers
+        assert_eq!(inner("char **"), "char *");
+
+        // Const
+        assert_eq!(inner("const uint8_t *"), "const uint8_t");
+        assert_eq!(inner("const char **"), "const char *");
+
+        // Void *
+        assert_eq!(inner("void *"), "void");
+        assert_eq!(inner("const void *"), "const void");
+    }
+
+    #[test]
+    fn test_c_decl() {
+        // Scalar
+        assert_eq!(c_decl("int", "count"), "int count");
+        assert_eq!(c_decl("uint32_t", "len"), "uint32_t len");
+
+        // One pointer
+        assert_eq!(c_decl("int *", "out"), "int *out");
+
+        // Two pointers
+        assert_eq!(c_decl("char **", "argv"), "char **argv");
+
+        // Const
+        assert_eq!(c_decl("const uint8_t *", "in"), "const uint8_t *in");
+        assert_eq!(c_decl("const char **", "names"), "const char **names");
+
+        // Void *
+        assert_eq!(c_decl("void *", "ptr"), "void *ptr");
+        assert_eq!(c_decl("const void *", "data"), "const void *data");
+
+        // Const char *const *
+        assert_eq!(
+            c_decl("const char *const *", "argv"),
+            "const char *const *argv"
+        );
+    }
 }

@@ -4,7 +4,7 @@
 //! to the user in the grilling round.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use regex::Regex;
 use serde::Serialize;
@@ -28,6 +28,22 @@ pub struct WholeApp {
     pub decisions: Vec<Decision>,
 }
 
+/// The whole-app section of the report when there is no whole app to port, in place of the
+/// empty one. The heading stays, so the report keeps its shape, and one sentence says what is
+/// missing instead of three empty ones: a table with no row, a "Pieces" heading with nothing
+/// under it, and a shape decision whose "entered through {}" slot is empty.
+pub const NOTHING_TO_PORT: &str = "\n## Whole app\n\nNothing to port: the plan found no entry \
+point, no dependency and no unit to order, so there is no whole app to plan yet.\n";
+
+impl WholeApp {
+    /// Nothing to report: no entry point, no dependency and no piece. A package with no main
+    /// and no server still names itself as the library's entry point, so this is the app the
+    /// plan could not read any code of at all.
+    pub fn nothing_to_report(&self) -> bool {
+        self.entry_points.is_empty() && self.dependencies.is_empty() && self.pieces.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct EntryPoint {
     /// `cli`, `server` or `library`.
@@ -41,8 +57,13 @@ pub struct EntryPoint {
 
 #[derive(Debug, Serialize)]
 pub struct Dependency {
+    /// The manifest's spelling when the library is declared, else the one the code imports.
     pub name: String,
-    /// Listed in a manifest (package.json, pyproject, go.mod, Gemfile, pom.xml, ...).
+    /// Every spelling of the library, sorted: the names the code imports and the manifest
+    /// declares that the crate table resolves to the same row (`yaml`, `pyyaml`).
+    pub names: Vec<String>,
+    /// Listed in a manifest (package.json, pyproject, go.mod, Gemfile, pom.xml, ...), under any
+    /// of `names`.
     pub declared: bool,
     /// Units that import it.
     pub used_by: usize,
@@ -50,6 +71,9 @@ pub struct Dependency {
     /// `good`, `partial`, `none`, or `unknown` when no table knows it.
     pub fit: &'static str,
     pub note: &'static str,
+    /// Test, build or lint tooling: with no unit importing it, the port asks nothing about it.
+    #[serde(skip)]
+    pub tooling: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -82,6 +106,8 @@ fn main_pattern(lang: Lang) -> Option<&'static str> {
         Lang::Kotlin => r"\bfun\s+main\s*\(",
         Lang::Php => r#"^#!.*\bphp\b|\$argv\b|PHP_SAPI\s*===?\s*['"]cli['"]"#,
         Lang::Csharp => r"\bstatic\s+(?:async\s+)?(?:void|int|Task(?:<int>)?)\s+Main\s*\(",
+        Lang::Powershell => r"(?i)^#!.*\bpwsh\b|\$args\b|^\s*param\s*\(",
+        Lang::Swift => r"(?m)^\s*@main\b|\bCommandLine\.arguments\b",
     })
 }
 
@@ -95,7 +121,14 @@ fn fit_label(fit: Option<Fit>) -> &'static str {
 }
 
 fn read(root: &Path, file: &str) -> String {
-    std::fs::read_to_string(root.join(file)).unwrap_or_default()
+    let text = std::fs::read_to_string(root.join(file)).unwrap_or_default();
+    crate::lang::without_bom(&text).to_string()
+}
+
+/// Whether a .csproj (without its comments) sets `<OutputType>` to `Exe`; MSBuild reads the
+/// value without regard to case.
+fn output_type_is_exe(csproj: &str) -> bool {
+    Regex::new(r"(?i)<OutputType>\s*Exe\s*</OutputType>").is_ok_and(|re| re.is_match(csproj))
 }
 
 /// Entry points named by the manifests.
@@ -167,12 +200,13 @@ fn manifest_entries(root: &Path, lang: Lang) -> Vec<EntryPoint> {
     }
     if lang == Lang::Php {
         if let Ok(doc) = serde_json::from_str::<Value>(&read(root, "composer.json")) {
-            for bin in doc["bin"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
+            // Composer takes one `bin` as a string or several as an array.
+            let bins: Vec<&str> = match &doc["bin"] {
+                Value::String(one) => vec![one.as_str()],
+                Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
+                _ => Vec::new(),
+            };
+            for bin in bins {
                 out.push(EntryPoint {
                     kind: "cli",
                     path: bin.trim_start_matches("./").to_string(),
@@ -195,7 +229,9 @@ fn manifest_entries(root: &Path, lang: Lang) -> Vec<EntryPoint> {
     }
     if lang == Lang::Csharp {
         for project in csproj_files(root) {
-            let text = read(root, &project);
+            // A commented-out `<OutputType>` or SDK is not the project's.
+            // A commented-out `<OutputType>` or SDK is not the project's.
+            let text = crate::lang::syntax::without_xml_comments(&read(root, &project));
             let dir = project
                 .rsplit_once('/')
                 .map_or(".".to_string(), |(d, _)| d.to_string());
@@ -212,7 +248,7 @@ fn manifest_entries(root: &Path, lang: Lang) -> Vec<EntryPoint> {
                     name: Some(name),
                     evidence: format!("`{project}` uses the web SDK"),
                 });
-            } else if text.contains("<OutputType>Exe</OutputType>") {
+            } else if output_type_is_exe(&text) {
                 out.push(EntryPoint {
                     kind: "cli",
                     path: dir,
@@ -309,278 +345,26 @@ fn csproj_files(root: &Path) -> Vec<String> {
     .collect()
 }
 
-fn normalize(lang: Lang, name: &str) -> String {
-    match lang {
-        Lang::Python => name.to_lowercase().replace('_', "-"),
-        _ => name.to_string(),
-    }
-}
-
-/// A build file with its comments removed, so a commented-out `implementation("a:b:1")` is not
-/// read as a dependency the project declares. `//` counts only at the start of a line: a trailing
-/// one follows code the project does declare.
-fn without_comments(text: &str) -> String {
-    let mut unblocked = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    let mut quote = None;
-    while let Some(c) = chars.next() {
-        match quote {
-            Some(q) => {
-                unblocked.push(c);
-                if c == '\\' {
-                    if let Some(escaped) = chars.next() {
-                        unblocked.push(escaped);
-                    }
-                } else if c == q || c == '\n' {
-                    quote = None;
-                }
-            }
-            None if c == '"' || c == '\'' => {
-                quote = Some(c);
-                unblocked.push(c);
-            }
-            None if c == '/' && chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut last = ' ';
-                for c in chars.by_ref() {
-                    if last == '*' && c == '/' {
-                        break;
-                    }
-                    last = c;
-                }
-            }
-            None => unblocked.push(c),
-        }
-    }
-    unblocked
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Whether a Ruby line opens a block that its own `end` closes.
-fn opens_a_block(line: &str) -> bool {
-    line.ends_with(" do")
-        || line.contains(" do |")
-        || ["if ", "unless ", "while ", "until ", "case "]
-            .iter()
-            .any(|kw| line.starts_with(kw))
-}
-
-/// The package a requirement line names, or `None` when the line points at a VCS checkout, an
-/// archive URL or a local file. Those are not packages a registry serves: reading the first run of
-/// letters names `git+https://...` as `git` and `./vendor/foo.whl` as `.`.
-fn requirement_name(spec: &str) -> Option<String> {
-    let spec = spec.trim();
-    let name: String = spec
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || "-_.".contains(*c))
-        .collect();
-    if !name.starts_with(|c: char| c.is_ascii_alphanumeric()) {
-        return None;
-    }
-    let rest = spec[name.len()..].trim_start();
-    // A trailing `# comment` after the name leaves the name intact.
-    let carried = rest.is_empty()
-        || rest.starts_with(['[', '(', '=', '<', '>', '!', '~', ';', ',', '@', '#']);
-    carried.then_some(name)
-}
-
-/// The packages a requirements file names, following `-r` / `--requirement` includes: a file that
-/// is reached twice is read once, and a cycle stops instead of recursing. `pip` resolves an include
-/// against the directory of the file that names it, not the project root.
-fn requirements_from(file: &Path, out: &mut BTreeSet<String>, seen: &mut BTreeSet<PathBuf>) {
-    let key = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    if !seen.insert(key) {
-        return;
-    }
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return;
-    };
-    let dir = file.parent().unwrap_or(Path::new(""));
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(rest) = line
-            .strip_prefix("--requirement")
-            .or_else(|| line.strip_prefix("-r"))
-        {
-            let included = rest.trim_start_matches(['=', ' ', '\t']);
-            if !included.is_empty() {
-                requirements_from(&dir.join(included), out, seen);
-            }
-            continue;
-        }
-        if line.is_empty() || line.starts_with(['#', '-']) {
-            continue;
-        }
-        if let Some(name) = requirement_name(line) {
-            out.insert(name);
-        }
-    }
-}
-
-/// Dependencies the manifests declare (runtime ones, not dev or test).
+/// Dependencies the manifests declare (runtime ones, not dev or test), as each language's
+/// `discover` reads them. A package's dependency on another package of the same workspace is
+/// not an external one.
 pub fn declared(root: &Path, lang: Lang) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    match lang {
-        Lang::Ts => {
-            if let Ok(pkg) = serde_json::from_str::<Value>(&read(root, "package.json"))
-                && let Some(deps) = pkg["dependencies"].as_object()
-            {
-                out.extend(deps.keys().cloned());
-            }
-        }
-        Lang::Python => {
-            if let Ok(doc) = read(root, "pyproject.toml").parse::<DocumentMut>() {
-                if let Some(list) = doc
-                    .get("project")
-                    .and_then(|p| p.get("dependencies"))
-                    .and_then(|d| d.as_array())
-                {
-                    out.extend(
-                        list.iter()
-                            .filter_map(|v| v.as_str())
-                            .filter_map(requirement_name),
-                    );
-                }
-                if let Some(t) = doc
-                    .get("tool")
-                    .and_then(|t| t.get("poetry"))
-                    .and_then(|p| p.get("dependencies"))
-                    .and_then(|d| d.as_table_like())
-                {
-                    out.extend(
-                        t.iter()
-                            .map(|(k, _)| k.to_string())
-                            .filter(|k| k != "python"),
-                    );
-                }
-            }
-            requirements_from(
-                &root.join("requirements.txt"),
-                &mut out,
-                &mut BTreeSet::new(),
-            );
-        }
-        Lang::Go => {
-            let gomod = read(root, "go.mod");
-            let mut in_block = false;
-            for line in gomod.lines() {
-                let line = line.trim();
-                if line.starts_with("require (") {
-                    in_block = true;
-                    continue;
-                }
-                if in_block && line == ")" {
-                    in_block = false;
-                    continue;
-                }
-                let spec = if in_block {
-                    Some(line)
-                } else {
-                    line.strip_prefix("require ")
-                };
-                // A comment line inside `require ( ... )` is not a module; `lang::go`'s own
-                // `requirements()` already skips it, and this copy is what `analyze` reports.
-                if let Some(spec) = spec
-                    && !spec.contains("// indirect")
-                    && let Some(module) = spec.split_whitespace().next()
-                    && !module.starts_with("//")
-                {
-                    out.insert(module.to_string());
-                }
-            }
-        }
-        Lang::Ruby => {
-            let gem = Regex::new(r#"^\s*gem\s+['"]([^'"]+)['"]"#).expect("valid regex");
-            let spec = Regex::new(r#"add_(?:runtime_)?dependency\s*\(?\s*['"]([^'"]+)['"]"#)
-                .expect("valid regex");
-            let mut text = read(root, "Gemfile");
-            for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
-                if entry.path().extension().is_some_and(|x| x == "gemspec") {
-                    text += "\n";
-                    text += &std::fs::read_to_string(entry.path()).unwrap_or_default();
-                }
-            }
-            // A gem belongs to the runtime dependencies unless a `group` block encloses it. Blocks
-            // nest (`platform :mri do ... end`), so the group ends at its own `end`, not at the
-            // first one: otherwise every gem after a nested block is read as a runtime dependency.
-            let mut depth = 0usize;
-            let mut group_at: Option<usize> = None;
-            for line in text.lines() {
-                let t = line.trim();
-                if t.starts_with("group ") {
-                    group_at = Some(depth);
-                }
-                if opens_a_block(t) {
-                    depth += 1;
-                }
-                if t == "end" || t.starts_with("end ") {
-                    depth = depth.saturating_sub(1);
-                    if group_at.is_some_and(|at| depth <= at) {
-                        group_at = None;
-                    }
-                }
-                if let Some(c) = gem.captures(line).filter(|_| group_at.is_none()) {
-                    out.insert(c[1].to_string());
-                }
-                if let Some(c) = spec.captures(line) {
-                    out.insert(c[1].to_string());
-                }
-            }
-        }
-        Lang::Java | Lang::Kotlin => {
-            let pom = read(root, "pom.xml");
-            // A commented-out `<!-- <dependency> ... </dependency> -->` is not one the project
-            // declares; the block regex below would otherwise match inside the comment.
-            let pom = crate::lang::syntax::without_xml_comments(&pom);
-            let dep = Regex::new(r"(?s)<dependency>(.*?)</dependency>").expect("valid regex");
-            let tag = |block: &str, name: &str| -> Option<String> {
-                let re = Regex::new(&format!(r"<{name}>\s*([^<]+?)\s*</{name}>")).ok()?;
-                re.captures(block).map(|c| c[1].to_string())
-            };
-            for c in dep.captures_iter(&pom) {
-                let block = &c[1];
-                if tag(block, "scope").is_some_and(|s| s == "test") {
-                    continue;
-                }
-                if let (Some(g), Some(a)) = (tag(block, "groupId"), tag(block, "artifactId")) {
-                    out.insert(format!("{g}:{a}"));
-                }
-            }
-            let gradle = read(root, "build.gradle") + &read(root, "build.gradle.kts");
-            // A commented-out `implementation("a:b:1")` is not a dependency the project declares.
-            let gradle = without_comments(&gradle);
-            let line =
-                Regex::new(r#"\b(?:implementation|api|compile)\s*\(?\s*['"]([^:'"]+:[^:'"]+)"#)
-                    .expect("valid regex");
-            out.extend(line.captures_iter(&gradle).map(|c| c[1].to_string()));
-        }
-        Lang::Php => {
-            if let Ok(doc) = serde_json::from_str::<Value>(&read(root, "composer.json"))
-                && let Some(deps) = doc["require"].as_object()
-            {
-                out.extend(
-                    deps.keys()
-                        .filter(|k| k.contains('/') && !k.starts_with("ext-"))
-                        .cloned(),
-                );
-            }
-        }
-        Lang::Csharp => {
-            for project in csproj_files(root) {
-                let text = read(root, &project);
-                if !crate::lang::csharp::is_test_project(&text) {
-                    out.extend(crate::lang::csharp::package_references(&text));
-                }
-            }
-        }
-        Lang::C => {}
-    }
-    out.into_iter()
-        .filter(|n| !n.is_empty())
-        .map(|n| normalize(lang, &n))
+    let ws = match lang {
+        Lang::Ts => crate::ts::discover::discover(root),
+        _ => crate::lang::discover(lang, root),
+    };
+    let Ok(ws) = ws else {
+        return BTreeSet::new();
+    };
+    let packages = &ws.packages;
+    packages
+        .iter()
+        .flat_map(|p| {
+            p.deps.iter().filter(move |d| {
+                !d.is_empty() && !packages.iter().any(|q| q.dir != p.dir && &q.name == *d)
+            })
+        })
+        .cloned()
         .collect()
 }
 
@@ -590,7 +374,9 @@ pub fn whole_app(root: &Path, report: &Report) -> WholeApp {
     for found in code_entries(root, report) {
         let covered = entry_points.iter().any(|e| {
             e.kind == found.kind
-                && (e.path == found.path || found.path.starts_with(&format!("{}/", e.path)))
+                && (e.path == found.path
+                    || e.path == "."
+                    || found.path.starts_with(&format!("{}/", e.path)))
         });
         if !covered {
             entry_points.push(found);
@@ -618,30 +404,49 @@ pub fn whole_app(root: &Path, report: &Report) -> WholeApp {
         }
     }
 
-    let mut used: BTreeMap<String, usize> = BTreeMap::new();
+    let declared = declared(root, lang);
+    let imported: BTreeSet<&String> = report.units.iter().flat_map(|u| &u.external_deps).collect();
+    let key = |name: &str| match crate_for(lang, name) {
+        Some(m) if !m.tooling => (Some(m.row), String::new()),
+        _ => (None, name.to_string()),
+    };
+    let mut joined: BTreeMap<(Option<usize>, String), Dependency> = BTreeMap::new();
+    for name in imported.into_iter().chain(&declared) {
+        let found = crate_for(lang, name);
+        let dep = joined.entry(key(name)).or_insert_with(|| Dependency {
+            name: String::new(),
+            names: Vec::new(),
+            declared: false,
+            used_by: 0,
+            crates: found.map(|m| m.crates),
+            fit: fit_label(found.map(|m| m.fit)),
+            note: found.map_or("", |m| m.note),
+            tooling: found.is_some_and(|m| m.tooling),
+        });
+        if !dep.names.contains(name) {
+            dep.names.push(name.clone());
+        }
+        dep.declared |= declared.contains(name);
+    }
     for unit in &report.units {
-        for dep in &unit.external_deps {
-            *used.entry(dep.clone()).or_default() += 1;
+        let keys: BTreeSet<_> = unit.external_deps.iter().map(|n| key(n)).collect();
+        for k in keys {
+            if let Some(dep) = joined.get_mut(&k) {
+                dep.used_by += 1;
+            }
         }
     }
-    let declared = declared(root, lang);
-    let names: BTreeSet<String> = used
-        .keys()
-        .cloned()
-        .chain(declared.iter().cloned())
-        .collect();
-    let mut dependencies: Vec<Dependency> = names
-        .into_iter()
-        .map(|name| {
-            let found = crate_for(lang, &name);
-            Dependency {
-                declared: declared.contains(&name),
-                used_by: used.get(&name).copied().unwrap_or(0),
-                crates: found.map(|m| m.crates),
-                fit: fit_label(found.map(|m| m.fit)),
-                note: found.map_or("", |m| m.note),
-                name,
-            }
+    let mut dependencies: Vec<Dependency> = joined
+        .into_values()
+        .map(|mut dep| {
+            dep.names.sort();
+            dep.name = dep
+                .names
+                .iter()
+                .find(|n| declared.contains(*n))
+                .unwrap_or(&dep.names[0])
+                .clone();
+            dep
         })
         .collect();
     let rank = |fit: &str| match fit {
@@ -688,11 +493,20 @@ pub fn whole_app(root: &Path, report: &Report) -> WholeApp {
         if !seen.insert(group.clone()) {
             continue;
         }
+        let mut units: Vec<String> = group
+            .iter()
+            .flat_map(|&j| {
+                std::iter::once(&movable[j].id)
+                    .chain(&movable[j].merged)
+                    .cloned()
+            })
+            .collect();
+        units.sort();
         pieces.push(Piece {
             wave: unit.wave,
-            units: group.iter().map(|&j| movable[j].id.clone()).collect(),
+            tangled: units.len() > 1,
+            units,
             loc: group.iter().map(|&j| movable[j].loc).sum(),
-            tangled: group.len() > 1,
         });
     }
     pieces.sort_by(|a, b| a.wave.cmp(&b.wave).then(a.units.cmp(&b.units)));
@@ -747,6 +561,19 @@ pub fn whole_app(root: &Path, report: &Report) -> WholeApp {
                 .into(),
         );
     }
+    if lang == Lang::Php && declared.contains("laravel/framework") {
+        ask(
+            "framework".into(),
+            "This is a Laravel app. Laravel Rust (the `laravel-rust` crate, beta) keeps its \
+             routes, middleware, models, validation, jobs and mail in Laravel's shape, on axum. \
+             Port to Laravel Rust, or to a plain axum app?"
+                .into(),
+            "Laravel Rust, pinned to an exact 0.x version, since its API may change before 1.0. \
+             Record every route of the PHP app first (`app record --http`), so each route the \
+             Rust app serves is checked against the original"
+                .into(),
+        );
+    }
     for unit in report.units.iter().filter(|u| u.status == Status::Keep) {
         ask(
             format!("keep {}", unit.id),
@@ -773,7 +600,10 @@ pub fn whole_app(root: &Path, report: &Report) -> WholeApp {
             "Research the blocker first; then port it with the piece that uses it".into(),
         );
     }
-    for dep in &dependencies {
+    for dep in dependencies
+        .iter()
+        .filter(|d| !(d.tooling && d.used_by == 0))
+    {
         let users = match dep.used_by {
             0 => "declared, no unit imports it".to_string(),
             1 => "used by 1 unit".to_string(),
@@ -864,6 +694,70 @@ mod tests {
             std::fs::write(p, text).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn a_composer_bin_may_be_a_string_or_an_array() {
+        let entries = |bin: &str| {
+            let dir = repo(&[(
+                "composer.json",
+                &format!(r#"{{"name":"acme/demo","bin":{bin}}}"#),
+            )]);
+            let found = manifest_entries(&dir, Lang::Php);
+            let _ = std::fs::remove_dir_all(&dir);
+            found
+                .into_iter()
+                .map(|e| (e.kind, e.path, e.name))
+                .collect::<Vec<_>>()
+        };
+        let one = entries(r#""bin/demo""#);
+        assert_eq!(
+            one,
+            [("cli", "bin/demo".to_string(), Some("demo".to_string()))]
+        );
+        assert_eq!(entries(r#"["bin/demo"]"#), one);
+        assert_eq!(entries(r#"["./bin/a","bin/b"]"#).len(), 2);
+        assert!(entries("null").is_empty());
+    }
+
+    #[test]
+    fn a_manifest_with_a_byte_order_mark_still_names_its_entry_points() {
+        let dir = repo(&[(
+            "package.json",
+            "\u{feff}{\"name\":\"demo\",\"bin\":{\"demo\":\"./cli.js\"}}",
+        )]);
+        let entries = manifest_entries(&dir, Lang::Ts);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, "cli.js");
+        assert_eq!(entries[0].name.as_deref(), Some("demo"));
+    }
+
+    #[test]
+    fn a_csproj_output_type_is_read_without_case_and_without_comments() {
+        let kinds = |project: &str| {
+            let dir = repo(&[("Tool/Tool.csproj", project)]);
+            let found = manifest_entries(&dir, Lang::Csharp);
+            let _ = std::fs::remove_dir_all(&dir);
+            found.into_iter().map(|e| e.kind).collect::<Vec<_>>()
+        };
+        let project = |body: &str| {
+            format!(
+                r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>{body}</PropertyGroup></Project>"#
+            )
+        };
+        assert_eq!(kinds(&project("<OutputType>Exe</OutputType>")), ["cli"]);
+        assert_eq!(kinds(&project("<OutputType>exe</OutputType>")), ["cli"]);
+        assert_eq!(kinds(&project("<OutputType> EXE </OutputType>")), ["cli"]);
+        // Only in a comment: a library.
+        assert!(kinds(&project("<!-- <OutputType>Exe</OutputType> -->")).is_empty());
+        assert!(kinds(&project("<OutputType>Library</OutputType>")).is_empty());
+        // The web SDK named only in a comment is not a server either.
+        let commented_web =
+            r#"<Project Sdk="Microsoft.NET.Sdk"><!-- Microsoft.NET.Sdk.Web --></Project>"#;
+        assert!(kinds(commented_web).is_empty());
+        let web = r#"<Project Sdk="Microsoft.NET.Sdk.Web"></Project>"#;
+        assert_eq!(kinds(web), ["server"]);
     }
 
     #[test]
@@ -960,6 +854,31 @@ mod tests {
     }
 
     #[test]
+    fn an_app_with_no_code_has_nothing_to_report() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/python-reqs");
+        let report = crate::analyze::analyze(&root).unwrap();
+        let plan = whole_app(&root, &report);
+        assert!(plan.nothing_to_report(), "{plan:?}");
+        // One sentence stands in for the whole section: no table header, no heading with
+        // nothing under it.
+        assert!(
+            NOTHING_TO_PORT.contains("## Whole app"),
+            "{NOTHING_TO_PORT}"
+        );
+        assert!(!NOTHING_TO_PORT.contains("| ---"), "{NOTHING_TO_PORT}");
+
+        // Any part with something in it keeps the section: `ruby-gems` declares a dependency
+        // and no entry point, and `python` has all three.
+        for dir in ["ruby-gems", "python"] {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(dir);
+            let report = crate::analyze::analyze(&root).unwrap();
+            assert!(!whole_app(&root, &report).nothing_to_report(), "{dir}");
+        }
+    }
+
+    #[test]
     fn a_glob_in_a_gradle_string_does_not_open_a_comment() {
         let dir = repo(&[(
             "build.gradle.kts",
@@ -970,5 +889,40 @@ mod tests {
         let found: Vec<String> = declared(&dir, Lang::Kotlin).into_iter().collect();
         assert_eq!(found, ["com.google.code.gson:gson"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_root_csproj_covers_root_csharp_entry_point() {
+        let exe_dir = repo(&[
+            (
+                "App.csproj",
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>\n",
+            ),
+            (
+                "Program.cs",
+                "public class Program { public static void Main(string[] args) {} }\n",
+            ),
+        ]);
+        let report = crate::analyze::analyze(&exe_dir).unwrap();
+        let plan = whole_app(&exe_dir, &report);
+        let paths: Vec<&str> = plan.entry_points.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["."], "unexpected duplicate entry points: {paths:?}");
+        std::fs::remove_dir_all(&exe_dir).unwrap();
+
+        let web_dir = repo(&[
+            (
+                "WebApp.csproj",
+                "<Project Sdk=\"Microsoft.NET.Sdk.Web\"></Project>\n",
+            ),
+            (
+                "Program.cs",
+                "var app = app.MapGet(\"/\", () => \"ok\");\napp.Run();\n",
+            ),
+        ]);
+        let report = crate::analyze::analyze(&web_dir).unwrap();
+        let plan = whole_app(&web_dir, &report);
+        let paths: Vec<&str> = plan.entry_points.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["."], "unexpected duplicate entry points: {paths:?}");
+        std::fs::remove_dir_all(&web_dir).unwrap();
     }
 }

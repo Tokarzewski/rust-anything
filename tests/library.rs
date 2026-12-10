@@ -68,6 +68,7 @@ fn record(dir: &Path, count: usize) {
         module: None,
         resolve_from: None,
         node_args: &[],
+        sandbox: false,
     })
     .unwrap();
 }
@@ -77,6 +78,7 @@ fn door(repo: &Path, library: bool) -> front_door::FrontDoorOutcome {
         repo,
         library,
         check: true,
+        commands: &[],
     })
     .unwrap()
 }
@@ -124,11 +126,13 @@ fn the_public_api_is_found_in_every_language() {
         assert_eq!(state.kind, AppKind::Library);
         let blocked = lift::lift(&LiftOptions { repo: &repo }).unwrap();
         assert!(!blocked.lifted);
+        // Issue #1324: a library is wired with its unit crate and no flag, as front-door says.
+        let wire_hint = format!(
+            "no unit is wired yet: run `rust-anything app wire {} <unit crate>` first",
+            rust_anything::app::cli_path(&repo)
+        );
         assert!(
-            blocked
-                .blockers
-                .iter()
-                .any(|b| b.contains("no unit is wired")),
+            blocked.blockers.iter().any(|b| b.contains(&wire_hint)),
             "{name}: {:?}",
             blocked.blockers
         );
@@ -175,6 +179,11 @@ fn a_ts_library_moves_unit_by_unit() {
     let dir = bridged(&repo, "src/text.ts");
     record(&dir, 40);
     std::fs::write(dir.join("index.cjs"), STAND_IN).unwrap();
+    // The stand-in replaces the compiled library; empty files (napi and wasm) mark the crate as
+    // built, which `diff` checks before it starts node.
+    std::fs::write(dir.join("text_rs.node"), "").unwrap();
+    std::fs::create_dir_all(dir.join("pkg")).unwrap();
+    std::fs::write(dir.join("pkg/text_rs.js"), "").unwrap();
 
     let wired = wire(&repo, "text-rs", true);
     let shadow = wired.shadow.clone().unwrap();
@@ -210,6 +219,38 @@ fn a_ts_library_moves_unit_by_unit() {
 }
 
 #[test]
+fn a_php_library_unit_cannot_be_wired() {
+    let repo = fixture("php-functions");
+    front_door::front_door(&FrontDoorOptions {
+        repo: &repo,
+        library: true,
+        check: false,
+        commands: &[],
+    })
+    .unwrap();
+    let unit = bridged(&repo, "src/");
+    for skip_gate in [true, false] {
+        let error = front_door::wire(&WireOptions {
+            repo: &repo,
+            unit: unit.to_str().unwrap(),
+            commands: &[],
+            routes: &[],
+            skip_gate,
+            check: false,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.starts_with("`app wire` cannot wire a PHP library unit"),
+            "{error}"
+        );
+        assert!(error.contains("require "), "{error}");
+        assert!(State::load(&repo).unwrap().units.is_empty());
+    }
+    std::fs::remove_dir_all(&repo).unwrap();
+}
+
+#[test]
 fn a_python_library_keeps_what_cannot_move() {
     if !common::have("python3") || !common::have("cargo") {
         return;
@@ -223,6 +264,13 @@ fn a_python_library_keeps_what_cannot_move() {
     let words = std::fs::read_to_string(repo.join("src/textkit/words.py")).unwrap();
     let stack = std::fs::read_to_string(repo.join("src/textkit/stack.py")).unwrap();
     std::fs::write(package.join("__init__.py"), format!("{words}\n{stack}")).unwrap();
+    // The stand-in replaces the compiled extension; an empty file marks the crate as built.
+    let native = if cfg!(windows) {
+        "_native.pyd"
+    } else {
+        "_native.abi3.so"
+    };
+    std::fs::write(package.join(native), "").unwrap();
 
     let wired = wire(&repo, "textkit-rs", true);
     let replay = wired.replay.unwrap();
@@ -298,6 +346,21 @@ fn a_c_library_lifts_to_one_pure_rust_crate() {
     assert_eq!(replay.passed, replay.total, "{:?}", replay.failures);
     assert_eq!(replay.fallback.unwrap().cases, 0);
 
+    // The port replays, but what the original offers is still to be decided: refusal for that
+    // reason alone.
+    let undecided = lift::lift(&LiftOptions { repo: &repo }).unwrap();
+    assert!(!undecided.lifted);
+    assert!(
+        !undecided.blockers.is_empty()
+            && undecided
+                .blockers
+                .iter()
+                .all(|b| b.contains("rust-anything obligations")),
+        "{:?}",
+        undecided.blockers
+    );
+    common::decide_obligations(&repo);
+
     let lifted = lift::lift(&LiftOptions { repo: &repo }).unwrap();
     assert!(lifted.lifted, "{:?}", lifted.blockers);
     assert!(
@@ -329,4 +392,50 @@ fn a_c_library_lifts_to_one_pure_rust_crate() {
     );
     assert!(State::load(&repo).unwrap().lifted);
     std::fs::remove_dir_all(&repo).unwrap();
+}
+
+#[test]
+fn a_library_replay_refuses_port_and_timeout() {
+    let repo = common::Scratch::new(std::env::temp_dir().join(format!(
+        "rust-anything-library-replay-flags-{}",
+        std::process::id()
+    )));
+    std::fs::create_dir_all(repo.join("rust/app")).unwrap();
+    std::fs::write(
+        repo.join("rust/app/rust-anything.json"),
+        "{\"schema\":\"rust-anything/front-door@1\",\"name\":\"textkit\",\"commands\":[],\"kind\":\"library\"}\n",
+    )
+    .unwrap();
+    let replay = |flags: &str| {
+        common::cli()
+            .args(["app", "replay", ".", "--json"])
+            .args(flags.split_whitespace())
+            .current_dir(&repo)
+            .output()
+            .unwrap()
+    };
+
+    let control = replay("");
+    assert!(control.status.success(), "{control:?}");
+    let outcome: serde_json::Value = serde_json::from_slice(&control.stdout).unwrap();
+    assert_eq!(outcome["total"], 0, "{outcome}");
+
+    let refusal = "textkit is a library: its cases replay through each unit's bindings, so";
+    for (flags, expected) in [
+        ("--port 9", format!("{refusal} --port does not apply")),
+        ("--timeout 1", format!("{refusal} --timeout does not apply")),
+        (
+            "--port 9 --timeout 1 --build true",
+            format!("{refusal} --build does not apply"),
+        ),
+        (
+            "--port 9 --timeout 0",
+            "--timeout must be at least 1 second".to_string(),
+        ),
+    ] {
+        let refused = replay(flags);
+        assert_eq!(refused.status.code(), Some(2), "{flags}: {refused:?}");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains(&expected), "{flags}: {stderr}");
+    }
 }

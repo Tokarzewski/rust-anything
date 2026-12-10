@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "逐块将你的整个应用重写为 Rust",
-    "description": "逐块将你的应用重写为 Rust，每一步都与原实现比对校验。支持 TypeScript/JavaScript、Python、C、Go、Ruby、Java、PHP 和 C# 编写的 CLI、服务端与程序库。"
+    "description": "逐块将你的应用重写为 Rust，每一步都与原实现比对校验。支持 TypeScript/JavaScript、Python、C、Go、Ruby、Java、Kotlin、PHP、PowerShell 和 C# 编写的 CLI、服务端与程序库。"
   },
   "ui": {
     "docs": "文档",
@@ -17,8 +17,8 @@
     "closeMenu": "关闭菜单",
     "menu": "菜单",
     "language": "语言",
-    "home": "rust-anything 首页",
-    "github": "GitHub 上的 rust-anything",
+    "home": "Rust Anything 首页",
+    "github": "GitHub 上的 Rust Anything",
     "onThisPage": "本页内容",
     "editPage": "在 GitHub 上编辑此页",
     "previous": "上一页",
@@ -41,6 +41,7 @@
     "issues": "Issues",
     "status": "项目状态",
     "sponsor": "赞助",
+    "footerBrand": "品牌",
     "madeBy": "作者"
   },
   "nav": {
@@ -54,7 +55,7 @@
       "project": "项目"
     },
     "items": {
-      "/docs/introduction/what-is-rust-anything": "什么是 rust-anything",
+      "/docs/introduction/what-is-rust-anything": "什么是 Rust Anything",
       "/docs/introduction/quick-start": "快速开始",
       "/docs/introduction/install": "安装",
       "/docs/introduction/agents": "配置你的智能体",
@@ -104,7 +105,7 @@
   "hero": {
     "title1": "用 Rust 重写你的应用。",
     "title2": "并证明它的行为完全一致。",
-    "sub": "rust-anything 录制你的代码的行为，然后在 Rust 移植版上回放每一条录制用例。Rust 代码由你的智能体编写。输出全部一致之前，什么都不会上线。",
+    "sub": "Rust Anything 录制你的代码的行为，然后在 Rust 移植版上回放每一条录制用例。Rust 代码由你的智能体编写。输出全部一致之前，什么都不会上线。",
     "cta": "阅读快速开始",
     "source": "GitHub 上的源码",
     "sourceLanguage": "源语言",
@@ -117,7 +118,7 @@
       {
         "v": "32",
         "unit": "x",
-        "k": "Fuse.js 在 50,000 个字符串上的单次查询提速，Apple M4"
+        "k": "Fuse.js 在 50,000 个字符串上的单次查询提速，Apple M4，10 核"
       },
       {
         "v": "3.5",
@@ -130,18 +131,18 @@
         "k": "json-server 的 HTTP 用例在纯 Rust 二进制上全部一致"
       },
       {
-        "v": "8",
+        "v": "10",
         "unit": "",
-        "k": "种语言：六种已验证单元迁移，PHP 和 C# 支持整个应用"
+        "k": "languages: eight with verified ports, Kotlin and PowerShell tested end to end"
       }
     ],
     "installTitle": "安装",
-    "installDesc": "安装 CLI，然后将 MCP 服务器和工作流技能注册到 Claude Code、Codex、Cursor 和 Gemini CLI。",
+    "installDesc": "安装 CLI，然后将 MCP 服务器和工作流技能注册到 Claude Code、Codex、Cursor、Gemini CLI 和 OpenCode。",
     "installNote": "每个 [GitHub release]({releases}) 都附带 macOS、Linux 和 Windows 的预编译二进制文件。",
-    "agentPrompt": "安装 rust-anything：先运行 `cargo install rust-anything`，再运行 `rust-anything setup`。",
+    "agentPrompt": "安装 Rust Anything：先运行 `cargo install rust-anything`，再运行 `rust-anything setup`。",
     "agentRestart": "完成后告诉我什么时候需要重启你。",
     "loopTitle": "一次迁移是如何完成的",
-    "loopDesc": "原实现始终是唯一的事实来源。rust-anything 不翻译代码：它提供智能体无法靠猜测得到的东西，以及一个判断迁移何时完成的门禁。",
+    "loopDesc": "原实现始终是唯一的事实来源。Rust Anything 不翻译代码：它提供智能体无法靠猜测得到的东西，以及一个判断迁移何时完成的门禁。",
     "steps": [
       {
         "title": "录制",
@@ -207,14 +208,14 @@
         "href": "/docs/real-world/fuse-js",
         "kind": "Fuse.js · 字符串列表搜索",
         "big": "32x",
-        "text": "在 50,000 个字符串上单次查询更快（91.2 ms → 2.8 ms，Apple M4）。3,414/3,414 条录制用例一致；在 360 次搜索中结果与 Fuse 字节级一致。",
+        "text": "在 50,000 个字符串上单次查询更快（91.2 ms → 2.8 ms，Apple M4，10 核）。3,414/3,414 条录制用例一致；在 360 次搜索中结果与 Fuse 字节级一致。",
         "rows": [
           {
-            "k": "10,000 个字符串",
+            "k": "10,000 个字符串，所有核心",
             "v": "27 到 30x"
           },
           {
-            "k": "1,000 个字符串",
+            "k": "1,000 个字符串，所有核心",
             "v": "18x"
           },
           {
@@ -236,11 +237,11 @@
             "slow": true
           },
           {
-            "k": "批处理，parse x100,000",
+            "k": "批处理，parse x100,000，所有核心",
             "v": "18x"
           },
           {
-            "k": "批处理，format x100,000",
+            "k": "批处理，format x100,000，所有核心",
             "v": "0.8x",
             "slow": true
           }
@@ -258,7 +259,7 @@
     "benchPostRow": "POST /comments，10 个连接",
     "benchNote": "差距较小的地方：单个连接读取完整的 10,000 条帖子列表（1.2x），以及大数据库上的写入（1.1 到 1.2x），因为两者每次写入都会重写整个文件。[完整表格](/docs/real-world/json-server)",
     "langsTitle": "支持语言",
-    "langsDesc": "语言会根据仓库自动检测。除 C 以外的每种语言都支持批处理：数据只跨边界一次并留在 Rust 侧，在全部 CPU 核心上运行。",
+    "langsDesc": "语言会根据仓库自动检测。除 C、PHP、C# 和 PowerShell 以外的每种语言都支持批处理：数据只跨边界一次并留在 Rust 侧，在全部 CPU 核心上运行。",
     "verified": "已验证",
     "wholeApps": "整个应用",
     "langMeta": {
@@ -267,13 +268,15 @@
       "c": "extern \"C\"。glibc 门面：1,859/1,859",
       "go": "cgo 与二进制传输协议。Go path：2,642/2,642",
       "ruby": "magnus。shellwords：1,617/1,617",
-      "java": "JNI 与二进制传输协议。JDK 门面：4,492/4,492",
-      "php": "整个应用的录制与回放；单元桥接即将推出",
-      "csharp": "整个应用的录制与回放；单元桥接即将推出"
+      "java": "JNI 与二进制传输协议。JDK 门面：4,492/4,492"
     },
     "sponsorsTitle": "赞助商",
-    "sponsorsDesc": "rust-anything 免费且开源。如果它对你的工作有帮助，欢迎考虑赞助。你的支持让开发得以持续。",
+    "sponsorsDesc": "Rust Anything 免费且开源。如果它对你的工作有帮助，欢迎考虑赞助。你的支持让开发得以持续。",
     "companySponsor": "企业赞助商",
+    "partner": "合作伙伴",
+    "domainSponsor": "域名赞助商",
+    "peopleSponsors": "个人赞助者",
+    "buyCoffee": "请我喝杯咖啡",
     "becomeSponsor": "成为赞助商"
   }
 }

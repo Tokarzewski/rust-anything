@@ -1,238 +1,47 @@
 <p align="center">
-  <img src="assets/logo.png" width="160" height="160" alt="rust-anything 螃蟹">
+  <a href="https://rustanything.ai/">
+    <img src="assets/logo.png" width="140" height="140" alt="rust-anything 螃蟹">
+  </a>
 </p>
 
-<h1 align="center">rust-anything</h1>
+<h1 align="center">Rust Anything</h1>
 
-<p align="center"><sub><a href="../README.md">English</a> · <a href="README_TR.md">Türkçe</a> · <a href="README_UK.md">Українська</a> · <a href="README_ZH.md">简体中文</a> · 繁體中文 · <a href="README_DE.md">Deutsch</a> · <a href="README_FR.md">Français</a> · <a href="README_RU.md">Русский</a> · <a href="README_JA.md">日本語</a> · <a href="README_KO.md">한국어</a> · <a href="README_AZ.md">Azərbaycanca</a> · <a href="README_UZ.md">Oʻzbekcha</a> · <a href="README_KK.md">Қазақша</a> · <a href="README_KY.md">Кыргызча</a> · <a href="README_TK.md">Türkmençe</a> · <a href="README_TT.md">Татарча</a> · <a href="README_UG.md">ئۇيغۇرچە</a> · <a href="README_PT.md">Português</a> · <a href="README_VI.md">Tiếng Việt</a></sub></p>
+<p align="center">
+<a href="https://crates.io/crates/rust-anything"><img src="https://img.shields.io/crates/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=crates.io" alt="crates.io version"></a>
+<a href="https://www.npmjs.com/package/rust-anything"><img src="https://img.shields.io/npm/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=npm" alt="npm version"></a>
+<a href="https://github.com/erkamyaman/rust-anything/stargazers"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="GitHub stars"></a>
+<a href="https://discord.gg/FXhUEA8eBR"><img src="https://img.shields.io/badge/discord-join-111111?style=flat&colorA=111111&colorB=b34a1a" alt="Discord"></a>
+<a href="https://github.com/erkamyaman/rust-anything#license"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=b34a1a" alt="MIT license"></a><br>
+<a href="https://rustanything.ai/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Frustanything.ai%2Fbadge-downloads.json&style=flat" alt="Total downloads, crates.io and npm"></a>
+</p>
+
+<p align="center">
+用 Rust 重寫你的應用程式，並證明它的行為依然完全相同。
+</p>
+
+<p align="center">
+<a href="https://trendshift.io/repositories/363468" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/363468/daily?language=Rust" alt="erkamyaman/rust-anything: #1 Rust repository of the day on Trendshift" width="250" height="55"/></a>
+<a href="https://trendshift.io/repositories/363468" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/363468/weekly?language=Rust" alt="erkamyaman/rust-anything: #1 Rust repository of the week on Trendshift" width="250" height="55"/></a>
+</p>
+
+<p align="center"><b>文件:</b> <a href="https://rustanything.ai/zh-tw">https://rustanything.ai/zh-tw</a></p>
+
+<p align="center"><a href="translations.md">🌐 其他語言</a></p>
+
+<p align="center">要把程式碼庫遷移到 Rust？我提供 Rust 遷移諮詢： <a href="mailto:hello@rustanything.ai">hello@rustanything.ai</a></p>
+
 <p align="center"><sub>本譯文由社群維護，可能落後於<a href="../README.md">英文 README</a>。</sub></p>
-
-<p align="center"><b>用 Rust 重寫你的應用程式，並證明它的行為依然完全相同。</b><br>
-它不會自動翻譯程式碼：Rust 由你的程式設計代理（或你自己）撰寫，rust-anything 負責對照原程式進行驗證。</p>
-
-<p align="center">
-  <img src="https://img.shields.io/github/languages/top/erkamyaman/rust-anything?logo=rust&label=Rust&color=CE422B" alt="Rust share of the code">
-  <img src="https://img.shields.io/badge/macOS%20·%20Linux%20·%20Windows-native-2563EB" alt="Native binaries for macOS, Linux and Windows">
-  <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-555" alt="MIT license"></a>
-  <a href="https://crates.io/crates/rust-anything"><img src="https://img.shields.io/crates/v/rust-anything?color=E2862A&label=crates.io" alt="crates.io version"></a>
-  <a href="https://www.npmjs.com/package/rust-anything"><img src="https://img.shields.io/npm/v/rust-anything?color=E2862A&label=npm" alt="npm version"></a>
-  <br>
-  <a href="https://coderabbit.link/erkamyaman"><img src="https://img.shields.io/coderabbit/prs/github/erkamyaman/rust-anything?labelColor=171717&color=FF570A&label=Reviewed+by+CodeRabbit" alt="Pull requests reviewed by CodeRabbit"></a>
-  <a href="https://github.com/rust-unofficial/awesome-rust#development-tools"><img src="https://awesome.re/mentioned-badge.svg" alt="Mentioned in Awesome Rust"></a>
-  <a href="https://github.com/AIshihzong/awesome-reverse-engineer-anything"><img src="https://img.shields.io/badge/Featured%20in-Awesome%20REA-f0b429" alt="Featured in Awesome REA"></a>
-  <a href="https://github.com/erkamyaman/rust-anything"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=social" alt="GitHub stars"></a>
-</p>
-
-<p align="center"><a href="https://github.com/erkamyaman/rust-anything/discussions/127"><img src="https://img.shields.io/badge/Join%20the%20discussion-6E40C9?style=for-the-badge&logo=github&logoColor=white" alt="Join the discussion"></a></p>
-
-<p align="center"><a href="https://trendshift.io/repositories/363468" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/363468/daily?language=Rust" alt="erkamyaman/rust-anything: #1 Rust repository of the day on Trendshift" width="250" height="55"/></a></p>
-
-<p align="center"><b><a href="#快速開始">快速開始</a></b> · <a href="https://github.com/erkamyaman/rust-anything/releases">Releases</a> · <a href="#快速開始">Claude Code plugin</a> · <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=rust-anything">MCP Registry</a> · <a href="real-world.md">真實移植案例</a> · <a href="faq.md#faq">常見問題</a><br>
-<sub><a href="#支援語言">支援語言</a> · <a href="how-it-works.md#how-it-works">運作原理</a> · <a href="whole-apps.md#port-a-whole-app">整個應用程式</a> · <a href="../LICENSE">MIT</a></sub><br>
-由 <a href="https://github.com/erkamyaman">erKam Yaman</a> 在土耳其 🇹🇷 打造 · <a href="../LICENSE">MIT</a> · <a href="https://github.com/sponsors/erkamyaman">❤️ 贊助我</a> · 贊助商：<a href="https://coderabbit.link/erkamyaman"><img src="assets/brands/coderabbit.png" width="22" height="22" align="absmiddle" alt=""> <b>CodeRabbit</b></a></p>
-
-<p align="center">2.0 新功能：<a href="real-world.md#prettier">Prettier 已移植到 Rust</a>。提速 19 倍 · 17,224 次錄製執行中 15,861 次完全由 Rust 執行 · 全部逐位元組一致</p>
-
-<p align="center">
-  <img src="assets/prettier.gif" alt="Prettier 與它的 Rust 移植版格式化同樣的 59 個真實檔案，每個檔案一個行程：Prettier 耗時 3.63 s，Rust 移植版 0.20 s，輸出逐位元組相同。" width="820">
-  <br>
-  <sub>在取自 ms、Fuse.js 與 json-server 的 59 個真實檔案上，Prettier 對上它的 Rust 移植版（Apple M4）。輸出逐位元組相同。<a href="real-world.md#prettier">測量方式</a>。</sub>
-</p>
-
-<p align="center"><sub>PHP 與 C#：目前支援錄製、重播和 front door；單元移植即將推出。</sub></p>
-
-<table>
-  <tr>
-    <td width="25%" valign="top">
-      <b>錄製</b><br>
-      <code>record</code> 會以自動產生的邊界案例、語意陷阱以及你自己的輸入執行原版程式，並儲存它回傳的值或擲出的例外。
-    </td>
-    <td width="25%" valign="top">
-      <b>移植</b><br>
-      <code>bridge</code> 會產生 Rust crate 與包裝層，讓呼叫端繼續使用原本的 API。Rust 程式碼由你或你的代理程式撰寫。
-    </td>
-    <td width="25%" valign="top">
-      <b>檢查</b><br>
-      <code>diff</code> 會對 Rust 重播每一筆錄製案例，在全部吻合且 <code>gate</code> 通過之前，什麼都不會上線。
-    </td>
-    <td width="25%" valign="top">
-      <b>提升</b><br>
-      當重播在沒有回退的情況下通過，且每個單元都通過 gate，<code>app lift</code> 就會把它變成純 Rust 應用程式。原版程式完全不會被更動。
-    </td>
-  </tr>
-</table>
-
-**用 Rust 逐塊重寫你的整個應用程式。** rust-anything 會先錄製你現有的
-Node.js（TypeScript/JavaScript）、Python、C、Go、Ruby 或 Java 應用程式的行為，然後針對每一塊
-Rust 重寫程式碼對照該錄製紀錄進行驗證，確認無誤後再繼續下一步，直到整個應用程式成為純 Rust。CLI、HTTP
-伺服器與函式庫皆適用；由你的程式開發代理程式（或你本人）來撰寫 Rust 程式碼。它只能偵測到錄製內容所涵蓋的行為：請參閱[它偵測不到什麼](how-it-works.md#what-it-cant-catch)。可以移植整個工具與伺服器，
-也可以只移植慢的部分，一次一條熱點路徑：
-
-| 真實專案（輸出與原版完全一致） | 原版 | 使用 rust-anything |
-| --- | ---: | ---: |
-| [Prettier](real-world.md#prettier) 3.6.2，從命令列格式化 2,360 個 JS/TS 檔案 | 128.6 s | **6.9 s：提速 19 倍** |
-| Prettier，從命令列格式化 6,305 個 Markdown 檔案 | 352 s | **22.5 s：提速 15.6 倍** |
-| [json-server](real-world.md#json-server)，完整的 Node 伺服器：閒置時記憶體用量 | 74 MB | **3.5 MB**，單一 5.3 MB 執行檔 |
-| json-server，從啟動到第一個回應 | 79 至 85 ms | **8 至 10 ms** |
-| [Fuse.js](real-world.md#fusejs) 在 50,000 個字串中搜尋，每次查詢 | 91.2 ms | **2.8 ms：提速 32 倍** |
-
-Prettier：在 17,224 次錄製執行中，有 15,861 次完全由 Rust 完成格式化，涵蓋 10 種語言（JavaScript、
-TypeScript、JSX、JSON、GraphQL、YAML、Markdown、CSS、SCSS、Less），且全部 17,224 次都與 Prettier
-逐位元組相同，因為尚未移植的部分會回退給 Prettier 處理。json-server：514/514 筆錄製的 HTTP 案例
-在純 Rust 執行檔上全部吻合。以上數據在 Apple M4 上測得，每項執行兩次，計時前先比對每一份輸出
-（[詳細資訊](real-world.md)）。每個小函式呼叫一次 Rust 通常比 JIT 更*慢*；rust-anything 會找出
-真正值得搬移的迴圈，並將整個迴圈移過去。
-
-<p align="center">
-  <img src="assets/json-server.gif" alt="json-server 作為 Node 伺服器與作為單一 Rust 執行檔的對比：閒置記憶體 74 MB 與 3.5 MB，從啟動到第一個回應 79 至 85 ms 與 8 至 10 ms，514 筆錄製的 HTTP 案例全部吻合。" width="820">
-  <br>
-  <sub>json-server，一個完整的 Node 伺服器，整個提升為純 Rust 執行檔（Apple M4）。<a href="real-world.md#json-server">測量方式</a>。</sub>
-</p>
-
-> rust-anything 是一個獨立專案，與 Rust Project 或 Rust Foundation 無關，亦未獲其背書。「Rust」為 Rust Foundation 之商標。
-
-> [!WARNING]
-> `record` 與 `app record` 會執行你的原版程式碼，以大量自動產生的輸入呼叫每個函式（或整個應用程式），
-> 而 `app record` 會將每筆案例執行兩次。`diff`、`gate` 與 `app replay`
-> 會在移植版或原版上再次執行相同的案例。會寫入檔案、存取資料庫或呼叫網路的程式碼，
-> 每筆案例都會做一次這些事。請在專案的副本上執行它們，使用
-> 測試資料庫，且環境中不要有正式環境的憑證。
-
-## 快速開始
-
-將這段話貼給 Claude Code、Codex、Cursor、Gemini CLI 或 OpenCode，讓你的代理程式自動安裝：
-
-```text
-安裝 rust-anything：執行 `cargo install rust-anything`，接著執行 `rust-anything setup`。
-告訴我什麼時候需要重新啟動你。
-```
-
-或是自行安裝：
-
-```sh
-cargo install rust-anything   # 從 crates.io 安裝
-rust-anything setup           # 向 Claude Code、Codex、Cursor、Gemini CLI 與 OpenCode 註冊
-```
-
-還沒有安裝 Rust 工具鏈？每個 [GitHub release](https://github.com/erkamyaman/rust-anything/releases) 都附帶了 macOS、Linux 與 Windows 的預先編譯執行檔；針對 JavaScript
-專案，執行 `npm install -g rust-anything` 也能安裝相同的執行檔。
-
-在 Claude Code 中你也可以將它安裝為外掛（包含 MCP 伺服器與工作流程技能；上述 CLI
-必須位於你的 `PATH` 中）：
-
-```text
-/plugin install rust-anything --marketplace erkamyaman/rust-anything
-```
-
-`setup` 會將 MCP 伺服器加入它所偵測到的每個代理程式中，並將工作流程技能安裝至各代理程式讀取技能的目錄。它會保留你的其他設定、可安全重複執行，且可用 `--remove` 復原。
-接著你就可以直接請你的代理程式協助，例如：
-
-- *「用 rust-anything 將這個 CLI 端到端重寫為 Rust，並證明其行為完全相同。」*
-- *「這個搜尋感覺很慢。用 rust-anything 做效能分析，並將熱點迴圈搬移到 Rust。」*
-- *「用 rust-anything 規劃將 `src/parser/` 遷移至 Rust；先移植第一個單元並進行驗證。」*
-- *「將 `rust/text-rs` 中的 Rust 移植版與原版進行基準測試比對，告訴我是否適合上線。」*
-
-### 支援的代理程式
-
-| 代理程式 | `rust-anything setup` 會加入的設定 |
-| --- | --- |
-| Claude Code | `~/.claude.json` 中的 MCP 伺服器、`~/.claude/skills/` 中的技能 |
-| Codex | `~/.codex/config.toml` 中的 MCP 伺服器、`~/.codex/skills/` 中的技能 |
-| Cursor | `~/.cursor/mcp.json` 中的 MCP 伺服器 |
-| Gemini CLI | `~/.gemini/settings.json` 中的 MCP 伺服器 |
-| OpenCode | `~/.config/opencode/opencode.json` 中的 MCP 伺服器（`mcp.servers`）、`~/.config/opencode/skills/` 中的技能 |
-| 其他任意 MCP 用戶端 | 手動將 `rust-anything mcp` 新增為 stdio 伺服器（見[安裝](install.md#install)） |
-
-修改任何已存在的設定檔前，`setup` 都會在同目錄旁留存一份備份（`<file>.rust-anything.bak`）。
-
-若要手動設定 OpenCode，請將伺服器寫入 `~/.config/opencode/opencode.json`（`command` 是完整的
-argv），並將 [`skills/rust-anything/`](../skills/rust-anything) 複製到
-`~/.config/opencode/skills/rust-anything/`：
-
-```json
-{
-  "mcp": {
-    "servers": {
-      "rust-anything": { "type": "local", "command": ["rust-anything", "mcp"] }
-    }
-  }
-}
-```
-
-你也可以自行執行這些步驟：
-
-```sh
-rust-anything profile . -- node bench.mjs              # 找出耗時熱點以及誰呼叫了它
-rust-anything bridge . src/fuzzy.ts --batch fuzzyScore:text
-# 撰寫 src/port.rs（或交由代理程式撰寫），接著執行：
-rust-anything record rust/fuzzy-rs && rust-anything build rust/fuzzy-rs
-rust-anything diff rust/fuzzy-rs                       # 每筆錄製案例都必須吻合
-rust-anything bench rust/fuzzy-rs                      # 真的更快嗎？讓評估結論說話
-rust-anything gate rust/fuzzy-rs                       # 通過此門禁才算完成
-```
-
-rust-anything 並不直接翻譯程式碼：Rust 程式碼是由你的程式開發代理程式（Claude Code、Codex、Cursor、OpenCode 等）或你本人所撰寫。rust-anything 提供的是代理程式無法可靠猜測的資訊：時間花在哪裡、該先移植什麼
-以及依何種順序移植、讓其餘程式碼無需改變 API 即可呼叫 Rust 的橋接層、
-移植版必須完全吻合的精確行為、安全上線的方式，以及判定移植是否達標的門禁。
-
-只有輸出相同還不夠。把應用程式對外送出的內容也錄製下來，寄了兩次信的重寫版本就會被判定失敗：
-
-<p align="center">
-  <img src="assets/effects.gif" alt="帶有 --effects smtp 的 app record 為每次註冊錄製一封歡迎信；對一個輸出相同但寄了兩次信的重寫版本執行 app replay，回報 0/2 筆案例通過，失敗原因是副作用不符，報告中列出了多寄的那封信。" width="820">
-  <br>
-  <sub><code>app record --effects</code> 與 <code>app replay</code> 的一次真實執行。請參閱<a href="whole-apps.md#side-effects-email-webhooks-and-databases">副作用</a>。</sub>
-</p>
-
-## 支援語言
-
-| 語言 | 遷移單元 | 橋接層 | 錄製與重播方式 |
-| --- | --- | --- | --- |
-| TypeScript/JavaScript | 資料夾或單檔 | napi-rs 或 wasm-bindgen 搭配自動產生的二進位傳輸協定；支援類別與非同步 | Node，直接執行 `.ts` 原始碼 |
-| Python | 套件或模組 | PyO3（abi3），直接型別轉換，支援型別化例外 | Python，匯入原版模組 |
-| C | `.c` 檔案 | 與原函式同名的 `extern "C"` 函式與標頭檔 | 將原版編譯為共享函式庫，透過 ctypes 呼叫，每筆案例獨立 fork |
-| Go | 套件（package） | 型別化 cgo 呼叫與自動產生的二進位傳輸協定，封裝於維持原 API 的套件內 | 自動產生的 Go 驅動程式，作為獨立模組建置執行 |
-| Ruby | 包含模組函式的檔案或資料夾 | 掛載於原模組名稱下的 magnus 擴充套件 | 自動產生的 Ruby 驅動程式 |
-| Java | 包含 `public static` 方法的套件 | 型別化 JNI 與自動產生的二進位傳輸協定，置於維持原方法的包裝類別中 | 自動產生的反射（reflection）驅動程式 |
-| PHP | 包含函式與 `public static` 方法的資料夾 | 下一步推出：透過 C ABI 運作的 PHP FFI | 目前支援整套應用程式：`app record`、`app replay` 與前門代理，適用於 CLI 與伺服器（`php -S`） |
-| C# | 包含 `public static` 方法的資料夾 | 下一步推出：透過 C ABI 運作的 P/Invoke | 目前支援整套應用程式：`app record`、`app replay` 與前門代理，適用於 CLI 與 ASP.NET 伺服器（`dotnet <app>.dll`） |
-
-除了 C 語言外，每種語言皆可產生批次處理類別（`--batch`）：所有資料只需跨邊界傳入一次並留在
-Rust 中，每次呼叫便會在所有 CPU 核心上平行運算全部項目。
-
-系統會根據儲存庫內容自動偵測語言（依序檢查 `go.mod`、`pom.xml`、`.csproj` 或 `.sln`、
-`pyproject.toml`、`Gemfile`、`composer.json`、`package.json`，否則依最常見的原始碼檔案判斷）；
-也可以透過 `--lang` 手動覆寫。型別資訊直接來自原始碼：TS 型別、Python 型別提示、C、Go、Java 與 C#
-函式簽章、Ruby YARD 標籤、PHP 型別與 phpdoc；未標註型別但當作數值使用的參數，會被自動推斷
-為數值型別。
-
-對於 PHP，`analyze` 可為 PHP 應用程式規劃遷移（支援 Composer 套件與 PSR-4 自動載入，偵測
-寬鬆比較與整數溢位轉浮點數等風險，並將 Composer 套件對應至 crate），
-且支援對 PHP CLI 或伺服器進行錄製、重播與套用 Rust 前門代理。透過 PHP FFI 將各個
-單元移植到 Rust 是下一步規劃（[issue #2](https://github.com/erkamyaman/rust-anything/issues/2)）。
-
-C# 的運作方式相同：`analyze` 會讀取 `.csproj` 專案與其 NuGet 套件
-（對應至 crate）、將 `using` 指示詞解析至對應資料夾，並標記 C# 的特殊差異
-（`decimal`、`dynamic`、LINQ 的延遲查詢、`Task`、`lock`、反射）。目前可對 C# CLI 或 ASP.NET
-伺服器進行錄製、重播與套用 Rust 前門代理；透過 P/Invoke 移植個別單元則為下一步支援項目。
-
-## 深入了解
-
-- [運作原理](how-it-works.md)：核心流程、`bridge` 與 `analyze` 如何決策、熱點路徑、它偵測不到什麼、一次真正的移植需要哪些工作，以及如何跟上原版的更新（`map`）
-- [遷移整個應用程式](whole-apps.md)：伺服器、CLI 與函式庫，從前門代理到 `app lift`
-- [範例與案例研究](examples.md)：x18n，以及六種語言的真實程式碼
-- [真實移植案例](real-world.md)：json-server、Fuse.js、vercel/ms，附基準測試
-- [安裝、更新與開發](install.md)：所有安裝方式、Windows，以及從原始碼建置
-- [常見問題](faq.md) · [專案狀態](STATUS.md) · [MCP 工具](tools.md)
 
 ## 贊助商
 
-<p align="center">
-  <a href="https://github.com/erkamyaman/rust-anything">rust-anything</a> 是一款免費且開源的專案。如果它對你的工作有所幫助，歡迎考慮贊助支持。<br>
-  你的支持能讓開發持續推進。
-</p>
+<p align="center">由 <a href="https://github.com/erkamyaman">erKam Yaman</a> 在 Türkiye 🇹🇷 製作<br>
+X: <a href="https://x.com/RustAnything">@RustAnything</a> · <a href="https://x.com/erkamyaman_ng">@erkamyaman_ng</a><br>
+Rust Anything 免費且開源。如果它對你的工作有幫助，你的贊助能讓它持續發展。</p>
+
+<p align="center"><sub><b>Rust Anything 沒有任何幣或代幣。</b>任何推銷或販售這類東西的人都與本專案無關，請不要相信任何借用這個名稱的可疑東西。</sub></p>
 
 <p align="center">
-  <a href="https://coderabbit.link/erkamyaman">
+  <a href="https://coderabbit.link/er-kam">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/company-dark.svg">
       <img src="assets/sponsors/company-light.svg" width="800" alt="企業贊助商：CodeRabbit">
@@ -241,10 +50,28 @@ C# 的運作方式相同：`analyze` 會讀取 `.csproj` 專案與其 NuGet 套�
 </p>
 
 <p align="center">
+  <a href="https://contextmode.ai">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/partner-dark.svg">
+      <img src="assets/sponsors/partner-light.svg" width="800" alt="Partner: Context Mode">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://www.atakdomain.com/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/domain-dark.svg">
+      <img src="assets/sponsors/domain-light.svg" width="800" alt="Domain sponsor: Atak Domain">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
   <a href="https://github.com/sponsors/erkamyaman">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sponsors-dark.svg">
-      <img src="assets/sponsors/sponsors-light.svg" width="800" alt="個人贊助商：Santosh Yadav、Hakan Soytürk、Ali Yilmaz、Ashley Hunter、Fatih Uzuntaş">
+      <img src="assets/sponsors/sponsors-light.svg" width="800" alt="個人贊助商：Santosh Yadav、Hakan Soytürk、Ali Yilmaz、Ashley Hunter、Fatih Uzuntaş、bugrcvi、starwish.ing、omerrgoren">
     </picture>
   </a>
 </p>
@@ -254,12 +81,140 @@ C# 的運作方式相同：`analyze` 會讀取 `.csproj` 專案與其 NuGet 套�
   <a href="https://buymeacoffee.com/erkamyaman"><img src="https://img.shields.io/badge/Buy_me_a_coffee-%E2%98%95-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
-## 參與貢獻
+<p align="center">以公司身分贊助，或有其他事宜？ <a href="mailto:hello@rustanything.ai">hello@rustanything.ai</a></p>
 
-歡迎提交 Issue 與 Pull Request；[CONTRIBUTING.md](../CONTRIBUTING.md) 說明了開發環境設定、測試存放位置以及如何新增語言支援。設計決策與理由載於
-[DECISIONS.md](../DECISIONS.md)。尤其歡迎真實移植專案的案例研究。若發現安全性問題請私下通報（[SECURITY.md](../SECURITY.md)），並請參閱
-[行為準則](../CODE_OF_CONDUCT.md)。
+<p align="center">要把程式碼庫遷移到 Rust？我提供 Rust 遷移諮詢： <a href="mailto:hello@rustanything.ai">hello@rustanything.ai</a></p>
+
+## 快速開始
+
+把這段貼到你的程式代理中：
+
+```text
+Install Rust Anything with npm i -g rust-anything, then run rust-anything setup. Run rust-anything go -- <slow command of this app> and finish the port until rust-anything gate passes.
+```
+
+或者自己安裝：
+
+```sh
+cargo install rust-anything   # 或： npm install -g rust-anything
+rust-anything setup           # 把它加入 Claude Code、Codex、Cursor、Gemini CLI 和 OpenCode
+rust-anything doctor          # 檢查原始程式需要的執行環境，並附上每一項的修正方法
+```
+
+或者用套件管理器安裝（`.deb` 附在每個[版本發佈](https://github.com/erkamyaman/rust-anything/releases/latest)中；詳見[安裝](install.md#package-managers)）：
+
+```sh
+brew install erkamyaman/tap/rust-anything                              # macOS, Linux
+scoop bucket add erkamyaman https://github.com/erkamyaman/scoop-bucket  # Windows
+scoop install erkamyaman/rust-anything
+sudo apt install ./rust-anything_*_amd64.deb                           # Debian, Ubuntu
+nix run github:erkamyaman/rust-anything                                # Nix
+```
+
+> [!WARNING]
+> 錄製會真正執行原始程式。請在副本上操作，並讓伺服器連到測試資料庫。
+> `record --sandbox` 和 `app record --sandbox` 會在無網路、儲存庫唯讀、限制 CPU 的環境中執行它（macOS 上用 sandbox-exec，Linux 上用 bubblewrap；`doctor` 會檢查它是否可用）。macOS 上沒有記憶體限制，Linux 的路徑也還沒實際跑過（見 [STATUS.md](STATUS.md)）。
+
+> [!TIP]
+> **代理：**閱讀 [rustanything.ai/llms.txt](https://rustanything.ai/llms.txt)，了解安裝步驟、所有指令和移植流程。
+
+## 運作方式
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/how-it-works/zh-tw-dark.svg">
+    <img src="assets/how-it-works/zh-tw-light.svg" width="880" alt="analyze 規劃要移植什麼；rust-anything go 建立橋接、錄製、讓你的代理移植並用 gate 檢查，循環直到每個錄製的案例都相符；接著 enable 把呼叫切換到 Rust">
+  </picture>
+</p>
+
+**怎樣才算完成。** 看行為，而不是你的測試。`record` 用產生的和給定的輸入執行原始程式，儲存每次呼叫的回傳值、拋出的例外和印出的輸出。`gate` 通過時移植才算完成：每個錄製的案例都相符（包括錯誤類型），而且 fmt、clippy、`cargo test`、`unsafe` 檢查、stub 檢查，以及檢查錄製的答案是否被直接貼進移植程式碼，全部通過。錯誤訊息預設會被忽略。`record --messages` 會讓之後每次 `diff` 和 `gate` 都比較它們。Go 和 Swift 不論有沒有 `--messages` 都會比較訊息，Swift 的 trap 除外。你自己的測試也會執行。
+
+**這不是證明。** Rust Anything 檢查 port 在它執行過的案例上與原始程式一致。[Anneal](https://github.com/google/anneal) 則依照規格證明 Rust 程式碼，例如 `unsafe` 程式碼沒有未定義行為。保留 `unsafe` 的 port 可以兩者兼得：安裝了 Anneal 時，`gate` 會執行它並印出一行 `anneal`。
+
+**選擇 Python 直譯器。** 將 `RUST_ANYTHING_PYTHON` 設為虛擬環境中的 Python 執行檔。Python 的錄製、比對、`gate`、建置與啟用都會使用該直譯器。`doctor` 會顯示選定的執行檔。對於 `record --from-tests`，你在 `--` 之後傳入的測試指令仍照原樣執行。
+
+**你的測試變成案例。** `record --from-tests -- npx jest`（或 `pytest`）執行原始程式自帶的測試套件，並錄製它對該單元的每一次呼叫。`--pin-clock` 在兩邊固定時鐘和亂數，讓依賴日期的程式碼也能相符。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/how-it-works-app-dark.svg">
+    <img src="assets/how-it-works-app-light.svg" width="880" alt="移植整個應用程式：analyze 做計畫，由你做決定，app record 錄製它的真實行為，前門在原始程式前面執行 Rust，單元逐個搬移，直到不再退回原始程式，最後 lift 留下一個純 Rust 應用程式">
+  </picture>
+</p>
+
+**整個應用程式：CLI 和伺服器。** `app record` 錄製一個 CLI（結束代碼、stdout、stderr、寫入的檔案），或者加上 `--http` 錄製伺服器對每個請求的回應。`app front-door` 產生 `rust/app`，這是一個接管進入點的 Rust 執行檔，會把所有尚未移植的部分交給原始程式。`app wire` 一次搬移一個單元，在退回率降到零的過程中 `app replay` 必須維持 100%，最後 `app lift` 留下一個純 Rust 應用程式。
+
+**副作用也算數。** 忘了送出 webhook 或電子郵件的移植必須失敗。`app record --effects http,smtp`（或 `--effect-env WEBHOOK_URL=http-url`）讓應用程式連到本機替身，錄製每一個對外呼叫和郵件，`--db-dump "sqlite3 app.db .dump"` 則在每個請求之後錄製資料庫；replay 會檢查移植是否做了同樣的事。
+
+**`app lift` 在等什麼。** `rust-anything obligations <repo>` 列出原始程式提供的東西（匯出、命令、旗標、路由、環境變數、它刻意失敗的地方），`--evidence` 把每一項連結到涵蓋它的錄製案例。`obligations --check` 說明還有什麼在擋住 `app lift`：沒有案例涵蓋的項目、沒人認證過的類別、帶有 `...` 行的預期檔案、前門走了卻沒有案例能解釋的退回。只有匯出能完整列出；其餘是偵測器辨識出的內容，由人來認證（`obligations attest`）或附上理由豁免某一項（`obligations waive`）；每個決定都會寫一份 ADR。MCP 伺服器提供 `obligations`、`obligations_check` 和 `obligations_fallbacks`；前兩個只讀取，第三個只有在收到 `write` 或 `inputs` 時才寫入，它們都不會豁免、認證或把案例綁定到某項義務：決定權在你。用較早版本做的移植會在下一次 `app lift` 時停下，直到 `obligations <repo> --check` 什麼都不列出。
+
+**原始程式還在變？** `app drift` 以錄製結果重播原始程式，列出現在回應不同的地方，[GitHub Action](install.md#in-ci) 會在每次 push 時執行 `gate`。
+
+**由你做決定。** 當你修正移植的行為時，`rules --add "<rule>"` 會保存它，之後每個代理提示都會包含它。rust-anything 寫入的所有內容都在 `<repo>/rust/` 裡。
+
+**只看報告還是直接遷移，由你決定。** `analyze` 和 `profile` 只產生報告：一份依優先順序排列的移植計畫，以及真實負載下哪些程式碼最熱。它們是一般指令，所以報告不耗費 token。`go` 遷移一個單元：為最熱的函式建立橋接，錄製它，把移植交給你的代理，接著建置、比對並執行 `gate`，只有全部相符時才啟用。`go` 需要 `profile`，所以適用於 TS/JS、Python、Go、Ruby 和 Java；在 TS/JS 和 Python 中會就地啟用單元（`disable` 可以再關閉），其他語言則在 `gate` 和 `bench` 之後停下。PowerShell 單元要手動走過 `bridge`、`record`、`diff`、`gate` 和 `enable`：`profile` 不會執行 PowerShell。
+
+**一次執行要多久。** 一次 `go` 執行移植一個單元，最多 `--rounds` 輪代理互動（預設 3）：一輪用於移植，之後每次 diff 或 gate 失敗各一輪。整個應用程式就是每個單元執行一次，所以你可以在任何一次之後停下。
+
+**計畫用便宜的模型，移植用強的模型。** 計畫不需要模型。移植時，傳入任何代理指令：`rust-anything go --agent "claude --model <model>" -- <workload>`。
+
+**代理。** `rust-anything setup` 會把它加到 Claude Code、Codex、Cursor、Gemini CLI 和 OpenCode 中。其他 MCP 用戶端可以執行 `rust-anything mcp`，這個 skill 也可以用 `npx skills add erkamyaman/rust-anything` 單獨安裝（見[安裝](install.md)）。
+
+## Shopify 是怎麼做的
+
+Shopify 用大約 90 天把 Storefront Renderer 從 Ruby 重寫成 Rust，趕上了 Black Friday。Rust 由代理撰寫，保存下來的 Ruby 行為範例（他們稱為 spec）評判每一次變更：[90 days to Black Friday](https://shopify.engineering/rust)（Logan Martel，2026 年 12 月）。文章中的數字：
+
+- 第一天通過 20 個 spec，最後超過 34,000 個；
+- 到 Black Friday 合併了將近 20,000 個 PR；
+- CPU 只用 Ruby 的一半，回應時間中位數也只有一半，伺服器回應時間中位數下降 48%；
+- Black Friday 和 Cyber Monday 的五天內處理了約 3,500 億個請求，沒有發生任何一次 incident。
+
+Shopify 沒有使用 Rust Anything。這是同一種做法，為你的應用程式打包好了：錄製的 case 就是 spec，`diff`、`gate` 和 `app replay` 在本機評判每一次變更，`fuzz --keep`、`shadow` 和 `app shadow --keep` 找出沒人寫過的 case，front door 帶著 kill switch 一次遷移一個單元。他們的文章教了什麼，以及每個部分由哪個指令完成：[移植指南](porting-guide.md)和 [rollout](rollout.md)。
+
+## 語言
+
+| 語言 | 狀態 | 檢查對象 |
+| --- | --- | --- |
+| TypeScript/JavaScript | 已驗證 | ESLint, Prettier, json-server, Fuse.js, vercel/ms, Maskito |
+| Python | 已驗證 | CPython 的 `colorsys`（2,400/2,400 個案例） |
+| Go | 已驗證 | Go 的 `path`（2,642/2,642） |
+| Ruby | 已驗證 | Ruby 3.3 的 `shellwords`（1,617/1,617） |
+| Java | 已驗證 | 置於 facade 之後的 JDK 21（4,492/4,492） |
+| C | 已驗證 | ffmpeg 的 libavutil、glibc |
+| C# | 已驗證 | Google.Protobuf (2,941/2,941) |
+| PHP | 已驗證 | PEAR `XML_Util` (1,838/1,838) |
+| Kotlin | 已測試 | 本儲存庫的測試 fixture；Android 在一台電視上，291 個案例中 279 個相符，12 個尚未調查 |
+| PowerShell | 已測試 | 本儲存庫的測試 fixture |
+| Swift | 已測試 | 本儲存庫的測試 fixture |
+
+**已驗證** 指在別人寫的真實程式碼上完成了端到端移植；**已測試** 指由本儲存庫針對 fixture 的測試涵蓋。每次執行的日期和檢查方式：[STATUS.md](STATUS.md)。
+
+## 指令
+
+| 指令 | 作用 |
+| --- | --- |
+| `rust-anything go -- <workload>` | 分析效能，為最熱的函式建立橋接，錄製它，把移植交給你的代理，執行 gate，然後啟用 |
+| `rust-anything analyze <repo>` | 依優先順序排列的遷移計畫：單元、就緒程度、風險、相依套件 |
+| `rust-anything profile <repo> -- <workload>` | 真實負載下哪些程式碼最熱，以及哪些該移植或批次呼叫 |
+| `rust-anything bridge <repo> <unit>` | 含單一單元綁定的 Rust crate，stub 在 `src/port.rs` |
+| `rust-anything record <crate>` | 錄製原始程式的回傳值、拋出的例外和印出的輸出（`--inputs`、`--from-tests`、`--pin-clock`） |
+| `rust-anything explore <crate>` | 類別能到達的每個狀態，各自依最短呼叫序列列出（`--dot` 畫出狀態圖） |
+| `rust-anything diff <crate>` | 用 Rust 模組重播每個錄製的案例 |
+| `rust-anything bench <crate>` | 在錄製的案例上為原始程式和 Rust 計時，包含橋接開銷 |
+| `rust-anything fuzz <crate>` | 給兩邊餵新的輸入：找出錄製沒有涵蓋的部分 |
+| `rust-anything gate <crate>` | 完成的定義 |
+| `rust-anything selftest` | 在暫存資料夾中放入錯誤的移植，並檢查 `diff` 和 `gate` 是否都會拒絕 |
+| `rust-anything enable` / `disable <crate>` | 把呼叫端切換到 Rust，或切回去 |
+| `rust-anything report <crate>` | `REPORT.md` 和一張用於 pull request 的卡片 |
+| `rust-anything app record` / `front-door` / `wire` / `replay` / `lift` / `drift` | 移植整個 CLI 或伺服器 |
+| `rust-anything obligations <repo>` | 原始程式提供的東西，加上 `--check` 時說明還有什麼在擋住 `app lift` |
+| `rust-anything result <id>` | 讀取一個大到無法整體回傳的結果的一部分（`--detail summary` 或 `auto` 會保存它），依 JSON pointer、`--match` 與分頁 |
+| `rust-anything rules <repo> --add "<rule>"` | 你修正過的行為，之後每次移植都會保留 |
+| `rust-anything map <repo>` | 每個單元、它的 crate、案例和最近一次 diff |
+| `rust-anything cases <crate>` | 依函式：案例數、拋出例外的比例、最常見的錯誤；`--stats` 加上每個參數與結果的值類型；`--minimize` 列出沒有帶來新內容的案例 |
+| `rust-anything log <repo>` | 每一次啟用或關閉，以及每個 wire、lift 和 gate 的結果，來自 `rust/audit.jsonl` |
+| `rust-anything setup` / `doctor` / `mcp` | 為代理安裝、檢查執行環境、MCP 伺服器 |
 
 ## 授權條款
 
-[MIT](../LICENSE) © [Erkam Yaman](https://github.com/erkamyaman)。你在自己儲存庫中產生的移植程式碼與產物均歸你所有。
+[MIT](../LICENSE-MIT) © [Erkam Yaman](https://github.com/erkamyaman)。你在自己儲存庫中產生的移植程式碼與產物均歸你所有。

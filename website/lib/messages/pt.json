@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Reescreva toda a sua aplicação em Rust, peça por peça",
-    "description": "Reescreva a sua aplicação em Rust peça por peça, comparada com o original em cada passo. CLIs, servidores e bibliotecas em TypeScript/JavaScript, Python, C, Go, Ruby, Java, PHP e C#."
+    "description": "Reescreva a sua aplicação em Rust peça por peça, comparada com o original em cada passo. CLIs, servidores e bibliotecas em TypeScript/JavaScript, Python, C, Go, Ruby, Java, Kotlin, PHP, PowerShell e C#."
   },
   "ui": {
     "docs": "Documentação",
@@ -17,8 +17,8 @@
     "closeMenu": "Fechar menu",
     "menu": "Menu",
     "language": "Idioma",
-    "home": "Página inicial do rust-anything",
-    "github": "rust-anything no GitHub",
+    "home": "Página inicial do Rust Anything",
+    "github": "Rust Anything no GitHub",
     "onThisPage": "Nesta página",
     "editPage": "Editar esta página no GitHub",
     "previous": "Anterior",
@@ -41,6 +41,7 @@
     "issues": "Issues",
     "status": "Estado",
     "sponsor": "Patrocinar",
+    "footerBrand": "Marca",
     "madeBy": "Criado por"
   },
   "nav": {
@@ -54,7 +55,7 @@
       "project": "Projeto"
     },
     "items": {
-      "/docs/introduction/what-is-rust-anything": "O que é o rust-anything",
+      "/docs/introduction/what-is-rust-anything": "O que é o Rust Anything",
       "/docs/introduction/quick-start": "Início rápido",
       "/docs/introduction/install": "Instalação",
       "/docs/introduction/agents": "Configurar o seu agente",
@@ -104,7 +105,7 @@
   "hero": {
     "title1": "Reescreva a sua aplicação em Rust.",
     "title2": "Comprove que se comporta da mesma forma.",
-    "sub": "O rust-anything regista o que o seu código faz e depois reproduz cada caso registado contra a migração em Rust. O seu agente escreve o Rust. Nada é publicado até as saídas coincidirem.",
+    "sub": "O Rust Anything regista o que o seu código faz e depois reproduz cada caso registado contra a migração em Rust. O seu agente escreve o Rust. Nada é publicado até as saídas coincidirem.",
     "cta": "Ler o início rápido",
     "source": "Código-fonte no GitHub",
     "sourceLanguage": "Linguagem de origem",
@@ -117,7 +118,7 @@
       {
         "v": "32",
         "unit": "x",
-        "k": "Pesquisa do Fuse.js por consulta em 50,000 strings, Apple M4"
+        "k": "Pesquisa do Fuse.js por consulta em 50,000 strings, Apple M4, 10 núcleos"
       },
       {
         "v": "3.5",
@@ -130,18 +131,18 @@
         "k": "casos HTTP do json-server que coincidem num binário em Rust puro"
       },
       {
-        "v": "8",
+        "v": "10",
         "unit": "",
-        "k": "linguagens: seis com migrações de unidades verificadas, PHP e C# para aplicações completas"
+        "k": "languages: eight with verified ports, Kotlin and PowerShell tested end to end"
       }
     ],
     "installTitle": "Instalação",
-    "installDesc": "Instale a CLI e depois registe o servidor MCP e a skill do fluxo de trabalho no Claude Code, Codex, Cursor e Gemini CLI.",
+    "installDesc": "Instale a CLI e depois registe o servidor MCP e a skill do fluxo de trabalho no Claude Code, Codex, Cursor, Gemini CLI e OpenCode.",
     "installNote": "Os binários pré-compilados para macOS, Linux e Windows estão disponíveis em cada [lançamento no GitHub]({releases}).",
-    "agentPrompt": "Install rust-anything: run `cargo install rust-anything`, then `rust-anything setup`.",
+    "agentPrompt": "Install Rust Anything: run `cargo install rust-anything`, then `rust-anything setup`.",
     "agentRestart": "Tell me when to restart you.",
     "loopTitle": "Como se faz uma migração",
-    "loopDesc": "O original continua a ser a fonte de verdade. O rust-anything não traduz código: fornece aquilo que um agente não consegue adivinhar, e um gate que diz quando uma migração está concluída.",
+    "loopDesc": "O original continua a ser a fonte de verdade. O Rust Anything não traduz código: fornece aquilo que um agente não consegue adivinhar, e um gate que diz quando uma migração está concluída.",
     "steps": [
       {
         "title": "Registar",
@@ -207,14 +208,14 @@
         "href": "/docs/real-world/fuse-js",
         "kind": "Fuse.js · pesquisa em listas de strings",
         "big": "32x",
-        "text": "Mais rápido por consulta em 50,000 strings (91.2 ms → 2.8 ms, Apple M4). 3,414/3,414 casos registados coincidem; resultados idênticos byte a byte aos do Fuse em 360 pesquisas.",
+        "text": "Mais rápido por consulta em 50,000 strings (91.2 ms → 2.8 ms, Apple M4, 10 núcleos). 3,414/3,414 casos registados coincidem; resultados idênticos byte a byte aos do Fuse em 360 pesquisas.",
         "rows": [
           {
-            "k": "10,000 strings",
+            "k": "10,000 strings, todos os núcleos",
             "v": "27 a 30x"
           },
           {
-            "k": "1,000 strings",
+            "k": "1,000 strings, todos os núcleos",
             "v": "18x"
           },
           {
@@ -236,11 +237,11 @@
             "slow": true
           },
           {
-            "k": "Lote, parse x100,000",
+            "k": "Lote, parse x100,000, todos os núcleos",
             "v": "18x"
           },
           {
-            "k": "Lote, format x100,000",
+            "k": "Lote, format x100,000, todos os núcleos",
             "v": "0.8x",
             "slow": true
           }
@@ -258,7 +259,7 @@
     "benchPostRow": "POST /comments, 10 ligações",
     "benchNote": "Onde a diferença é pequena: uma ligação a ler a lista completa de 10,000 posts (1.2x), e escritas na base de dados grande (1.1 a 1.2x), já que ambos reescrevem o ficheiro inteiro a cada escrita. [Tabelas completas](/docs/real-world/json-server)",
     "langsTitle": "Linguagens",
-    "langsDesc": "A linguagem é detetada a partir do repositório. Todas as linguagens exceto C têm também lotes: os itens atravessam a bridge uma vez e ficam em Rust, em todos os núcleos.",
+    "langsDesc": "A linguagem é detetada a partir do repositório. Todas as linguagens exceto C, PHP, C# e PowerShell têm também lotes: os itens atravessam a bridge uma vez e ficam em Rust, em todos os núcleos.",
     "verified": "Verificado",
     "wholeApps": "Aplicações completas",
     "langMeta": {
@@ -267,13 +268,15 @@
       "c": "extern \"C\". fachada da glibc: 1,859/1,859",
       "go": "cgo e um formato binário. path do Go: 2,642/2,642",
       "ruby": "magnus. shellwords: 1,617/1,617",
-      "java": "JNI e um formato binário. fachada do JDK: 4,492/4,492",
-      "php": "registo e replay de aplicações completas; bridges de unidades a seguir",
-      "csharp": "registo e replay de aplicações completas; bridges de unidades a seguir"
+      "java": "JNI e um formato binário. fachada do JDK: 4,492/4,492"
     },
     "sponsorsTitle": "Patrocinadores",
-    "sponsorsDesc": "O rust-anything é gratuito e open source. Se o ajuda no seu trabalho, considere patrociná-lo. O seu apoio mantém o desenvolvimento em curso.",
+    "sponsorsDesc": "O Rust Anything é gratuito e open source. Se o ajuda no seu trabalho, considere patrociná-lo. O seu apoio mantém o desenvolvimento em curso.",
     "companySponsor": "Patrocinador empresarial",
+    "partner": "Parceiro",
+    "domainSponsor": "Patrocinador do domínio",
+    "peopleSponsors": "Patrocinadores individuais",
+    "buyCoffee": "Pague-me um café",
     "becomeSponsor": "Tornar-se patrocinador"
   }
 }

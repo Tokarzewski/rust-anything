@@ -36,13 +36,27 @@ impl Drop for Device {
     }
 }
 
+/// A device folder no other run uses: the process id alone is shared by two hosts on one device
+/// and by a later run after a crash left its folder behind.
+fn scratch_dir() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "/data/local/tmp/rust-anything-{}-{nanos}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
 impl Device {
     fn connect(explicit: Option<&str>) -> Result<Self> {
         let serial = select(explicit)?;
-        let dir = format!("/data/local/tmp/rust-anything-{}", std::process::id());
+        let dir = scratch_dir();
         adb(
             Some(&serial),
-            &["shell", "mkdir", "-p", &dir],
+            &["shell", "mkdir", &dir],
             "device scratch directory",
             Duration::from_secs(10),
         )?;
@@ -93,20 +107,24 @@ impl Device {
         mode: &str,
         args: &[&str],
     ) -> Result<()> {
+        let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
         // The env assignment must come first: `CLASSPATH=x app_process -D... /system/bin ...`.
-        let mut parts = vec![format!("CLASSPATH={jar}"), "app_process".to_string()];
-        parts.push("-Dfile.encoding=UTF-8".to_string());
+        let mut parts = vec![
+            format!("CLASSPATH={}", q(jar)),
+            "app_process".to_string(),
+            "-Dfile.encoding=UTF-8".to_string(),
+        ];
         parts.extend(
             properties
                 .iter()
-                .map(|(key, value)| format!("-D{key}={value}")),
+                .map(|(key, value)| q(&format!("-D{key}={value}"))),
         );
         parts.extend(
             ["/system/bin", "rustanything.RustAnythingDriver", mode]
                 .iter()
-                .map(|s| s.to_string()),
+                .map(|s| q(s)),
         );
-        parts.extend(args.iter().map(|s| s.to_string()));
+        parts.extend(args.iter().map(|s| q(s)));
         let script = format!("{} 2>&1; echo RA_EXIT=$?", parts.join(" "));
         let out = adb(
             Some(&self.serial),
@@ -173,7 +191,7 @@ fn select(explicit: Option<&str>) -> Result<String> {
 }
 
 /// d8 from the newest installed build-tools and the newest platform's `android.jar`.
-fn sdk_tools() -> Result<(PathBuf, PathBuf)> {
+pub fn sdk_tools() -> Result<(PathBuf, PathBuf)> {
     let mut candidates: Vec<PathBuf> = ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
         .iter()
         .filter_map(std::env::var_os)
@@ -275,7 +293,7 @@ fn work_dir(crate_dir: &Path, mode: &str) -> Result<PathBuf> {
 fn check_language(m: &Manifest) -> Result<()> {
     if !matches!(m.language, Lang::Java | Lang::Kotlin) {
         bail!(
-            "on-device recording needs a JVM crate (Java or Kotlin), not {}",
+            "--profile android needs a JVM crate (Java or Kotlin), not {}",
             m.language.name()
         );
     }
@@ -298,12 +316,15 @@ pub fn record(
     check_language(m)?;
     let device = Device::connect(device)?;
     let work = work_dir(crate_dir, "record")?;
-    let classes = if m.language == Lang::Java {
-        crate::harness_java::android_classes(crate_dir, m, false)?
-    } else {
-        crate::harness_kotlin::android_classes(crate_dir, m, false)?
+    let jar = {
+        let _lock = crate::harness_c::driver_lock(crate_dir)?;
+        let classes = if m.language == Lang::Java {
+            crate::harness_java::android_classes(crate_dir, m, false)?
+        } else {
+            crate::harness_kotlin::android_classes(crate_dir, m, false)?
+        };
+        package(&classes, &work)?
     };
-    let jar = package(&classes, &work)?;
     let targets = targets(m, &work)?;
     let inputs = work.join("cases.json");
     // The driver's record mode takes one JSON array, as it does on the host.
@@ -342,16 +363,25 @@ pub fn diff(
         );
     }
     let device = Device::connect(device)?;
-    let abi = device.abi()?;
+    let raw_abi = device.abi()?;
+    let abi = crate::android::Abi::parse(&raw_abi)?.name();
+    let lib_name = m.lib_name();
+    anyhow::ensure!(
+        !lib_name.is_empty()
+            && lib_name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "invalid library name `{lib_name}`"
+    );
     let base = jni_libs
         .map(Path::to_path_buf)
         .unwrap_or_else(|| crate_dir.join("jniLibs"));
-    let lib = base.join(&abi).join(format!("lib{}.so", m.lib_name()));
+    let lib = base.join(abi).join(format!("lib{lib_name}.so"));
     if !lib.is_file() {
         bail!(
             "no {} for the device ABI {abi}; run `rust-anything build {crate} --profile android --abi {abi}` first",
             lib.display(),
-            crate = crate_dir.display()
+            crate = crate::app::cli_path(crate_dir)
         );
     }
     if crate::harness::sources_newer_than(crate_dir, &lib) {
@@ -359,28 +389,33 @@ pub fn diff(
             "{} is older than the crate's sources, so diff would test the previous port; run \
              `rust-anything build {crate} --profile android --abi {abi}` first",
             lib.display(),
-            crate = crate_dir.display()
+            crate = crate::app::cli_path(crate_dir)
         );
     }
     let work = work_dir(crate_dir, "diff")?;
-    let classes = if m.language == Lang::Java {
-        crate::harness_java::android_classes(crate_dir, m, true)?
-    } else {
-        crate::harness_kotlin::android_classes(crate_dir, m, true)?
+    let jar = {
+        let _lock = crate::harness_c::driver_lock(crate_dir)?;
+        let classes = if m.language == Lang::Java {
+            crate::harness_java::android_classes(crate_dir, m, true)?
+        } else {
+            crate::harness_kotlin::android_classes(crate_dir, m, true)?
+        };
+        package(&classes, &work)?
     };
-    let jar = package(&classes, &work)?;
     let targets = targets(m, &work)?;
     let remote_jar = device.push(&jar, "driver.jar")?;
     let remote_targets = device.push(&targets, "targets.json")?;
     let remote_cases = device.push(&cases, "cases.jsonl")?;
     let remote_lib = device.push(&lib, "port.so")?;
     let remote_out = format!("{}/diff.json", device.dir);
+    let lib_property = format!("rust-anything.lib.{}", m.lib_name());
+    let mut properties = vec![(lib_property.as_str(), remote_lib.as_str())];
+    if m.messages {
+        properties.push(("rust-anything.messages", "true"));
+    }
     device.driver(
         &remote_jar,
-        &[(
-            &format!("rust-anything.lib.{}", m.lib_name()),
-            remote_lib.as_str(),
-        )],
+        &properties,
         "diff",
         &[&remote_targets, &remote_cases, &remote_out, "0"],
     )?;
@@ -394,7 +429,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn two_runs_get_two_device_folders() {
+        let (a, b) = (scratch_dir(), scratch_dir());
+        assert_ne!(a, b);
+        assert!(a.starts_with("/data/local/tmp/rust-anything-"), "{a}");
+    }
+
+    #[test]
     fn chooses_an_explicit_serial_without_adb() {
         assert_eq!(select(Some("emulator-5554")).unwrap(), "emulator-5554");
+    }
+
+    #[test]
+    fn android_profile_reports_non_jvm_language() {
+        let manifest: Manifest = serde_json::from_str(
+            r#"{
+                "schema": "rust-anything/bridge@1",
+                "root": ".",
+                "unit": "src/add.ts",
+                "language": "ts",
+                "kind": "napi",
+                "crate_name": "add-rs",
+                "exports": []
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            check_language(&manifest).unwrap_err().to_string(),
+            "--profile android needs a JVM crate (Java or Kotlin), not TypeScript/JavaScript"
+        );
     }
 }

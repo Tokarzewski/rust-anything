@@ -12,12 +12,16 @@ const LINK_MAP = {
   'docs/install.md#install': '/docs/introduction/install',
   'README.md#works-with': '/docs/introduction/agents',
   'README.md#languages': '/docs/languages/overview',
+  'docs/languages.md': '/docs/languages/overview',
+  'docs/languages.md#languages': '/docs/languages/overview',
   'docs/how-it-works.md#how-it-works': '/docs/concepts/the-loop',
   'docs/how-it-works.md#the-loop': '/docs/concepts/the-loop',
   'docs/whole-apps.md#port-a-whole-app': '/docs/whole-apps/overview',
   'docs/whole-apps.md#servers': '/docs/whole-apps/servers',
   'docs/whole-apps.md#libraries': '/docs/whole-apps/libraries',
   'docs/how-it-works.md#hot-paths-keep-the-data-in-rust': '/docs/concepts/batches',
+  'docs/how-it-works.md#switch-a-port-on-and-off': '/docs/concepts/switch',
+  'docs/how-it-works.md#one-build-cache': '/docs/concepts/switch',
   'docs/how-it-works.md#what-it-cant-catch': '/docs/concepts/limits',
   'docs/how-it-works.md#what-bridge-decides': '/docs/concepts/bridge',
   'docs/how-it-works.md#what-analyze-looks-at': '/docs/concepts/analyze',
@@ -38,6 +42,9 @@ const LINK_MAP = {
   'docs/real-world.md#fixtures-written-to-stress-the-tool': '/docs/real-world/fixtures',
   'docs/real-world.md#external-libraries-static-only': '/docs/real-world/fixtures',
   'docs/real-world-languages.md': '/docs/real-world/six-languages',
+  'docs/porting-guide.md': '/docs/guides/porting',
+  'docs/rollout.md': '/docs/guides/rollout',
+  'docs/porting-guide.md#behavior-beyond-output': '/docs/guides/porting#behavior-beyond-output',
 }
 
 export function githubSlug(text) {
@@ -96,6 +103,7 @@ function shiftHeadings(lines) {
 }
 
 export function rewriteTarget(target, sourceFile, image = false) {
+  if (target.startsWith('https://rustanything.ai/')) return target.slice('https://rustanything.ai'.length)
   if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('//') || target.startsWith('/')) {
     return target
   }
@@ -198,9 +206,10 @@ export function mdIncludePlugin() {
       const loc = /\/pages\/([a-z]{2}(?:-[a-z]{2})?)\//.exec(id.replace(/\\/g, '/'))?.[1]
       let out = markCodeFilenames(transformTabs(expandIncludes(code)))
       if (loc && loc !== 'en') {
+        const translated = (rest) => existsSync(join(WEBSITE_ROOT, 'pages', loc, 'docs', `${rest.split('#')[0]}.md`))
         out = out
-          .replace(/\]\(\/docs\//g, `](/${loc}/docs/`)
-          .replace(/href="\/docs\//g, `href="/${loc}/docs/`)
+          .replace(/\]\(\/docs\/([^)\s]*)/g, (m, rest) => (translated(rest) ? `](/${loc}/docs/${rest}` : m))
+          .replace(/href="\/docs\/([^"]*)/g, (m, rest) => (translated(rest) ? `href="/${loc}/docs/${rest}` : m))
       }
       return out === code ? undefined : { code: out, map: null }
     },

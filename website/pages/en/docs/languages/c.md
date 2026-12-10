@@ -10,7 +10,7 @@ description: Port a C file to Rust behind extern "C" functions with the original
 | Unit | a `.c` file |
 | Bridge | `extern "C"` functions with the original names and a header |
 | Recorded and replayed by | the original compiled to a shared library, called through ctypes, one fork per case |
-| Needs | a C compiler and Python 3.9+ (ctypes) |
+| Needs | a C compiler and Python 3.9+ (ctypes), on Linux or macOS (WSL on Windows): each case runs in a forked process, and Windows has no fork |
 | Status | Verified on glibc behind a facade: 1,859/1,859 after dropping one undefined-behavior case, gate passes |
 
 C gets no batch classes.
@@ -25,11 +25,11 @@ Often not, and `analyze` tells you where. C that touches hardware registers, rel
 
 ## Limits
 
-- **APIs that pass buffers.** The C bridge carries scalars and `const char *` only. Functions taking `char *out, size_t *outlen` or a state struct stay in C, with the reason.
+- **APIs that pass buffers.** The C bridge carries scalars, `const char *`, byte buffers paired with a length, out-pointers to one scalar and structs of scalars. An array pointer followed by its count (`int *xs, int n`), a string followed by its length, and state structs stay in C, with the reason.
 - **Macros.** Functions defined through macros make the parser report errors, and the plan marks those units partial.
 
 ## Speed
 
-There is no crossing: the Rust code is compared with the C code directly. On the glibc facade, `bench` measured 0.87x overall: ctype 1.1-1.4x faster, glibc's tuned `strtod`, `strspn`, `strcmp` 0.5-0.7x.
+There is no crossing: the Rust code is compared with the C code directly. On the glibc facade, `bench` measured 1.1x slower overall: ctype 1.1-1.4x faster, glibc's tuned `strtod`, `strspn`, `strcmp` 1.4-2.0x slower.
 
 Details: [Six languages](/docs/real-world/six-languages).

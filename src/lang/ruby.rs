@@ -1,5 +1,5 @@
 //! Ruby: gems, requires, risks, the gem-to-crate table, and module functions (`def self.x`,
-//! `module_function`) with YARD types mapped into the TS-like type dialect.
+//! `module_function`, `extend self`) with YARD types mapped into the TS-like type dialect.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -18,7 +18,7 @@ fn language() -> tree_sitter::Language {
     tree_sitter_ruby::LANGUAGE.into()
 }
 
-const SKIP_DIRS: &[&str] = &[
+pub(crate) const SKIP_DIRS: &[&str] = &[
     "vendor",
     "node_modules",
     "tmp",
@@ -31,30 +31,344 @@ const SKIP_DIRS: &[&str] = &[
 
 // ---- discovery -------------------------------------------------------------------------------
 
-/// `spec.add_dependency "name"` and `gem "name"` lines.
+/// Whether a Ruby line opens a block that its own `end` closes.
+fn opens_a_block(line: &str) -> bool {
+    let keyword = line == "begin"
+        || ["if ", "unless ", "while ", "until ", "case ", "begin "]
+            .iter()
+            .any(|kw| line.starts_with(kw));
+    if keyword {
+        return block_balance(line) > 0;
+    }
+    line.ends_with(" do") || line.contains(" do |")
+}
+
+/// How many more blocks a line opens than its `end`s close: `if`, `unless`, `while`, `until`,
+/// `case` and `begin` where a statement starts, and `do` outside a loop's own condition.
+fn block_balance(line: &str) -> i32 {
+    let mut code = String::with_capacity(line.len());
+    let mut quote: Option<char> = None;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(_) if c == '\\' => {
+                let _ = chars.next();
+            }
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                code.push(' ');
+            }
+            None if c == '#' => break,
+            None if c == ';' || c == '(' => code.push_str(" ; "),
+            None => code.push(c),
+        }
+    }
+    let mut balance = 0;
+    let mut statement_start = true;
+    let mut in_loop = false;
+    for word in code.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '?' | '!' | ';'))) {
+        if word.is_empty() {
+            continue;
+        }
+        match word {
+            "if" | "unless" | "case" | "begin" if statement_start => balance += 1,
+            "while" | "until" if statement_start => {
+                balance += 1;
+                in_loop = true;
+            }
+            "do" if in_loop => in_loop = false,
+            "do" => balance += 1,
+            "end" => balance -= 1,
+            _ => {}
+        }
+        if word == ";" {
+            in_loop = false;
+        }
+        statement_start = matches!(word, ";" | "then" | "else" | "do" | "begin");
+    }
+    balance
+}
+
+/// Whether the trailing options on a `gem` line assign it to a Bundler group (`group:`,
+/// `groups:`, `:group =>`, `:groups =>`) outside string literals and `#` comments.
+fn has_inline_group(rest: &str) -> bool {
+    static INLINE_GROUP: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let pattern = INLINE_GROUP.get_or_init(|| {
+        regex::Regex::new(r#"(?:^|[,\s(])(?:groups?:(?:[^:]|$)|:groups?\s*=>)"#)
+            .expect("valid regex")
+    });
+    let mut code = String::with_capacity(rest.len());
+    let mut chars = rest.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(q) => {
+                if ch == '\\' {
+                    let _ = chars.next();
+                } else if ch == q {
+                    quote = None;
+                    code.push(' ');
+                }
+            }
+            None => match ch {
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    code.push(' ');
+                }
+                '#' => break,
+                _ => code.push(ch),
+            },
+        }
+    }
+    pattern.is_match(&code)
+}
+
+/// The structural braces of a Ruby line in source order: `(byte offset, brace)` pairs,
+/// ignoring braces inside quoted strings or after a `#` comment, so a path like
+/// `"vendor/{x}"` or a trailing `# }` opens and closes nothing. A `group` written with
+/// braces ends at its matching `}`; reading the delimiters in source order lets a `}`
+/// that precedes a later `{` on one line close its group before the new frame opens.
+fn brace_events(line: &str) -> Vec<(usize, char)> {
+    let mut events = Vec::new();
+    let mut quote = None;
+    let mut chars = line.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if let Some(q) = quote {
+            if c == '\\' {
+                chars.next();
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '#' => break,
+            '\'' | '"' => quote = Some(c),
+            '{' | '}' => events.push((i, c)),
+            _ => {}
+        }
+    }
+    events
+}
+
+/// The gem names called with `gem` in a fragment of a line (inside a one-line block):
+/// only calls in executable tokens count, so the contents of comments and of unrelated
+/// strings are skipped, while a real call's own string argument is read.
+fn inline_gems(body: &str) -> Vec<String> {
+    let chars: Vec<(usize, char)> = body.char_indices().collect();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let (pos, c) = chars[i];
+        if c == '#' {
+            break;
+        }
+        if c == '\'' || c == '"' {
+            let q = c;
+            i += 1;
+            while i < chars.len() {
+                let ch = chars[i].1;
+                i += 1;
+                if ch == '\\' {
+                    i += 1;
+                } else if ch == q {
+                    break;
+                }
+            }
+            continue;
+        }
+        if body[pos..].starts_with("gem")
+            && (pos == 0 || !word(body[..pos].chars().next_back().unwrap_or_default()))
+            && chars.get(i + 3).is_none_or(|(_, next)| !word(*next))
+        {
+            let mut j = i + 3;
+            while j < chars.len() && chars[j].1.is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && chars[j].1 == '(' {
+                j += 1;
+                while j < chars.len() && chars[j].1.is_whitespace() {
+                    j += 1;
+                }
+            }
+            if j < chars.len() && (chars[j].1 == '\'' || chars[j].1 == '"') {
+                let q = chars[j].1;
+                j += 1;
+                let mut name = String::new();
+                while j < chars.len() {
+                    let ch = chars[j].1;
+                    j += 1;
+                    if ch == '\\' && j < chars.len() {
+                        name.push(chars[j].1);
+                        j += 1;
+                    } else if ch == q {
+                        break;
+                    } else {
+                        name.push(ch);
+                    }
+                }
+                if !name.is_empty() {
+                    out.push(name);
+                }
+                i = j;
+                continue;
+            }
+            i += 3;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The part of a Ruby line before its comment, with quoted strings kept whole, so an
+/// opener is judged on the code alone (`group(:test) do # test tools` opens its block).
+fn code_before_comment(line: &str) -> &str {
+    let mut quote = None;
+    let mut chars = line.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if let Some(q) = quote {
+            if c == '\\' {
+                chars.next();
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '#' => return &line[..i],
+            '\'' | '"' => quote = Some(c),
+            _ => {}
+        }
+    }
+    line
+}
+
+/// Whether the `{` that follows `before` opens a `group` body: a `group` call
+/// (`group :test`, `group(:test)`) since the last delimiter marks it. A `do` group's
+/// braces are ordinary hash frames, and a `group` inside a quoted string or after a
+/// `#` is not a call.
+fn is_group_opener(before: &str, do_block: bool) -> bool {
+    if do_block {
+        return false;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut quote = None;
+    let mut chars = before.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if let Some(q) = quote {
+            if c == '\\' {
+                chars.next();
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '#' => break,
+            '\'' | '"' => quote = Some(c),
+            'g' if before[i..].starts_with("group") => {
+                let before_ok = i == 0 || !word(before[..i].chars().next_back().unwrap_or(' '));
+                let after = before[i + 5..].chars().next();
+                if before_ok && after.is_none_or(|n| !word(n)) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The `gem` calls in one stretch of a line (between two structural braces), read with
+/// the group context of that stretch. `inline_gems` skips comments and unrelated strings,
+/// so a decoy `gem` in a quoted string does not count.
+fn add_segment_gems(segment: &str, in_group: bool, deps: &mut Vec<String>, dev: &mut Vec<String>) {
+    let grouped = in_group || has_inline_group(segment);
+    for name in inline_gems(segment) {
+        if grouped {
+            dev.push(name);
+        } else {
+            deps.push(name);
+        }
+    }
+}
+
+fn any_group(do_frames: &[bool], brace_frames: &[bool]) -> bool {
+    do_frames.iter().any(|f| *f) || brace_frames.iter().any(|f| *f)
+}
+
+/// `spec.add_dependency "name"` and `gem "name"` lines. A gem inside a `group` block is a
+/// development one. Blocks nest (`platform :mri do ... end`), so the group ends at its own
+/// `end`, not at the first one: otherwise every gem after a nested block is read as a runtime
+/// dependency. A group written with braces ends at its matching `}` instead.
 fn gem_names(text: &str) -> (Vec<String>, Vec<String>) {
+    let text = super::without_bom(text);
+    static SPEC: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let spec = SPEC.get_or_init(|| {
+        regex::Regex::new(r#"\badd_(runtime_|development_)?dependency\s*\(?\s*['"]([^'"]+)['"]"#)
+            .expect("valid regex")
+    });
     let (mut deps, mut dev) = (Vec::new(), Vec::new());
+    // One frame per open block, `true` for a `group` frame: `do`/`end` frames and brace
+    // frames are separate stacks, since each closer ends only its own kind. A stack, not a
+    // single marker, so a nested `group` never replaces the enclosing one, and closing
+    // the inner group leaves the outer one active.
+    let mut do_frames: Vec<bool> = Vec::new();
+    let mut brace_frames: Vec<bool> = Vec::new();
     for line in text.lines() {
-        let line = line.trim();
-        let quoted = |rest: &str| {
-            rest.trim()
-                .trim_start_matches('(')
-                .split(['"', '\''])
-                .nth(1)
-                .map(str::to_string)
-        };
-        if let Some(rest) = line
-            .strip_prefix("spec.add_dependency")
-            .or_else(|| line.strip_prefix("spec.add_runtime_dependency"))
-            .or_else(|| line.strip_prefix("s.add_dependency"))
-            .or_else(|| line.strip_prefix("gem "))
-        {
-            deps.extend(quoted(rest));
-        } else if let Some(rest) = line
-            .strip_prefix("spec.add_development_dependency")
-            .or_else(|| line.strip_prefix("s.add_development_dependency"))
-        {
-            dev.extend(quoted(rest));
+        let t = line.trim();
+        if t.starts_with('#') {
+            continue;
+        }
+        let events = brace_events(t);
+        let group_line = t.starts_with("group ") || t.starts_with("group(");
+        // The actual delimiter decides the frame: a group whose line carries a trailing
+        // options hash and a `do` is a `do` group, and its balanced hash braces are
+        // ordinary frames that open and close on the same line.
+        let do_block = opens_a_block(code_before_comment(t).trim_end());
+        if t == "end" || t.starts_with("end ") {
+            do_frames.pop();
+        }
+        if do_block {
+            do_frames.push(group_line);
+        }
+        // Walk the delimiters in source order: a `}` closes the active group before a
+        // later `{` on the same line opens a new frame. The gems in each stretch of code
+        // are read with the group context of that stretch, so a one-line group's body is
+        // development-only while a statement after its `}` (`gem "rack"`) is a runtime
+        // dependency, and a second group on the line keeps its own body in its frame.
+        let mut cursor = 0usize;
+        for (pos, brace) in &events {
+            let segment = &t[cursor..*pos];
+            add_segment_gems(
+                segment,
+                any_group(&do_frames, &brace_frames),
+                &mut deps,
+                &mut dev,
+            );
+            if *brace == '{' {
+                brace_frames.push(is_group_opener(segment, do_block));
+            } else {
+                brace_frames.pop();
+            }
+            cursor = *pos + 1;
+        }
+        add_segment_gems(
+            &t[cursor..],
+            any_group(&do_frames, &brace_frames),
+            &mut deps,
+            &mut dev,
+        );
+        if let Some(c) = spec.captures(t) {
+            if c.get(1).is_some_and(|m| m.as_str() == "development_") {
+                dev.push(c[2].to_string());
+            } else {
+                deps.push(c[2].to_string());
+            }
         }
     }
     (deps, dev)
@@ -214,7 +528,7 @@ const METAPROGRAMMING: &[&str] = &[
 
 pub fn scan(source: &str) -> FileFacts {
     let mut facts = FileFacts {
-        loc: syntax::loc(source),
+        loc: syntax::loc(source, crate::lang::Lang::Ruby),
         ..FileFacts::default()
     };
     let Some(tree) = syntax::parse(&language(), source) else {
@@ -312,13 +626,13 @@ pub fn scan(source: &str) -> FileFacts {
             }
         }
         "element_reference" => add(&mut facts, Risk::StringOffsets, node),
-        "binary" => {
+        "binary" | "operator_assignment" => {
             let op = node
                 .child_by_field_name("operator")
                 .map_or("", |o| text(o, source));
             match op {
-                "/" | "%" => add(&mut facts, Risk::DivisionSemantics, node),
-                "**" | "<<" => add(&mut facts, Risk::IntegerSemantics, node),
+                "/" | "%" | "/=" | "%=" => add(&mut facts, Risk::DivisionSemantics, node),
+                "**" | "<<" | "**=" | "<<=" => add(&mut facts, Risk::IntegerSemantics, node),
                 _ => {}
             }
         }
@@ -334,6 +648,21 @@ pub fn scan(source: &str) -> FileFacts {
         _ => {}
     });
     facts
+}
+
+/// Whether the file holds a regex literal, wherever it sits: a `case` pattern (`when /…/`), a
+/// `%r` with any delimiter, an argument or an operand. A literal is its own syntax, so this asks
+/// the grammar instead of reading the text for the shapes a file might use; `risks::uses_regex`
+/// adds the calls that take a pattern from somewhere else (`s.match?(pattern)`, `Regexp.new`).
+pub fn uses_regex(source: &str) -> bool {
+    let Some(tree) = syntax::parse(&language(), source) else {
+        return false;
+    };
+    let mut found = false;
+    syntax::walk(tree.root_node(), |node| {
+        found = found || node.kind() == "regex";
+    });
+    found
 }
 
 /// Ruby's standard library and default gems: no crate needed to replace a `require` of them.
@@ -401,8 +730,9 @@ pub fn resolve(
             format!("{p}.rb")
         }
     };
-    if let Some(rel) = spec.strip_prefix("./") {
+    if spec.starts_with("./") || spec.starts_with("../") {
         let dir = from.rsplit_once('/').map_or("", |(d, _)| d);
+        let rel = spec.trim_start_matches("./");
         if let Some(path) = normalize(&join(dir, &with_ext(rel)))
             && let Some(i) = index.get(path.as_str())
         {
@@ -447,7 +777,13 @@ pub fn lookup(gem: &str) -> Option<CrateMatch> {
 pub fn yard_to_ts(types: &str) -> String {
     let parts = split_top(types, ',');
     if parts.len() > 1 {
-        let mapped: Vec<String> = parts.iter().map(|p| yard_to_ts(p)).collect();
+        let mut mapped = Vec::new();
+        for p in &parts {
+            let t = yard_to_ts(p);
+            if !mapped.contains(&t) {
+                mapped.push(t);
+            }
+        }
         return mapped.join(" | ");
     }
     let t = types.trim();
@@ -521,19 +857,26 @@ fn doc_above(lines: &[&str], row: usize) -> Vec<String> {
     out
 }
 
-/// The dialect type of a literal default (`"-"`, `0`, `1.5`, `true`, `[]`).
+/// The first constant a default reads (`SEP`, `Core::SEP`, the `DEFAULTS` of `DEFAULTS[:sep]`),
+/// written as in the source.
+fn first_constant<'a>(node: Node, source: &'a str) -> Option<&'a str> {
+    if matches!(node.kind(), "constant" | "scope_resolution") {
+        return Some(text(node, source));
+    }
+    let mut cursor = node.walk();
+    let children: Vec<Node> = node.named_children(&mut cursor).collect();
+    children.into_iter().find_map(|c| first_constant(c, source))
+}
+
+/// The dialect type of a literal default (`"-"`, `0`, `1_000`, `0xff`, `1.5`, `true`, `[]`).
 fn literal_type(value: &str) -> Option<&'static str> {
     let v = value.trim();
     if v.starts_with('"') || v.starts_with('\'') {
         Some("string")
     } else if v == "true" || v == "false" {
         Some("boolean")
-    } else if v.parse::<i64>().is_ok() {
-        Some("int")
-    } else if v.parse::<f64>().is_ok() {
-        Some("number")
     } else {
-        None
+        super::numeric_literal_type(v)
     }
 }
 
@@ -549,11 +892,22 @@ fn method_fn(
     let yard_param = |p: &str| {
         doc.iter().find_map(|l| {
             let rest = l.strip_prefix("@param ")?;
-            let (pname, rest) = rest.split_once(' ')?;
+            // YARD takes the name and the type in either order: `@param name [Type]` and
+            // `@param [Type] name`.
+            let (pname, types) = if rest.trim_start().starts_with('[') {
+                let close = rest.trim_start().find(']')?;
+                let types = &rest.trim_start()[1..close];
+                let after = rest.trim_start()[close + 1..].trim_start();
+                let pname = after.split_whitespace().next()?;
+                (pname, types)
+            } else {
+                let (pname, rest) = rest.split_once(' ')?;
+                let types = rest.trim().strip_prefix('[')?.split(']').next()?;
+                (pname, types)
+            };
             if pname.trim_start_matches(':').trim_end_matches(':') != p {
                 return None;
             }
-            let types = rest.trim().strip_prefix('[')?.split(']').next()?;
             Some(yard_to_ts(types))
         })
     };
@@ -577,17 +931,30 @@ fn method_fn(
     let mut params = Vec::new();
     let mut signature = String::new();
     if let Some(list) = node.child_by_field_name("parameters") {
-        signature = text(list, source)
-            .trim_matches(|c| c == '(' || c == ')')
+        let list_text = syntax::text_without_comments(list, source);
+        signature = list_text
+            .as_str()
+            .strip_prefix('(')
+            .and_then(|t| t.strip_suffix(')'))
+            .unwrap_or(list_text.as_str())
             .to_string();
         for p in named_children(list) {
+            if p.kind() == "comment" {
+                continue;
+            }
             let pname = p.child_by_field_name("name").map_or_else(
                 || text(p, source).to_string(),
                 |n| text(n, source).to_string(),
             );
-            let value = p
-                .child_by_field_name("value")
-                .map(|v| text(v, source).to_string());
+            let value_node = p.child_by_field_name("value");
+            // The wrapper and the shadow define the method outside the original's module, so a
+            // constant the default reads is not found there.
+            if let Some(constant) = value_node.and_then(|v| first_constant(v, source)) {
+                blocker.get_or_insert_with(|| {
+                    format!("has a default that names a constant (`{constant}`)")
+                });
+            }
+            let value = value_node.map(|v| text(v, source).to_string());
             let (keyword_only, optional) = match p.kind() {
                 "identifier" => (false, false),
                 "optional_parameter" => (false, true),
@@ -634,7 +1001,24 @@ fn method_fn(
             blocker.get_or_insert_with(|| "yields to a block".into());
         }
     }
+    // The type table maps `Symbol` to `string`, so the original would only ever be called with
+    // Strings, and a Symbol result would be compared as a String.
+    if blocker.is_none()
+        && doc
+            .iter()
+            .any(|l| (l.starts_with("@param") || l.starts_with("@return")) && l.contains("Symbol"))
+    {
+        blocker = Some("takes or returns a Symbol: the recording would use Strings".into());
+    }
+    if blocker.is_none() {
+        let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+        blocker = super::effects::function_reason(super::Lang::Ruby, &names, text(node, source));
+    }
+    let (mutates, prints) =
+        crate::ts::exports::observed_effects(super::Lang::Ruby, &params, text(node, source));
     Some(ExportedFn {
+        mutates,
+        prints,
         name,
         file: path.to_string(),
         line: syntax::line(node),
@@ -670,7 +1054,8 @@ fn infer_numbers(params: &mut [Param], node: Node, source: &str) {
         };
         let literal = |x: Node| matches!(x.kind(), "integer" | "float");
         if matches!(op, "-" | "*" | "/" | "**")
-            || (matches!(op, "+" | "%" | "<" | ">" | "<=" | ">=") && (literal(l) || literal(r)))
+            || (matches!(op, "+" | "<" | ">" | "<=" | ">=") && (literal(l) || literal(r)))
+            || (op == "%" && literal(l))
         {
             for side in [l, r] {
                 if side.kind() == "identifier" {
@@ -687,8 +1072,9 @@ fn infer_numbers(params: &mut [Param], node: Node, source: &str) {
     }
 }
 
-/// Module functions: `def self.name` in a module or class, and methods after `module_function`
-/// or inside `class << self`. The receiver goes into `prototype` as `Module::Path.name(...)`.
+/// Module functions: `def self.name` in a module or class, and methods after `module_function`,
+/// in a module that calls `extend self`, or inside `class << self`. The receiver goes into
+/// `prototype` as `Module::Path.name(...)`.
 pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
     if !path.ends_with(".rb") {
         return Vec::new();
@@ -722,34 +1108,71 @@ fn namespace(
     scope.push(text(name, source).to_string());
     let receiver = scope.join("::");
     let is_module = node.kind() == "module";
+    let body = node
+        .child_by_field_name("body")
+        .map(named_children)
+        .unwrap_or_default();
+    // Unlike `module_function`, `extend self` covers the methods defined before it too.
+    let extend_self = is_module
+        && body
+            .iter()
+            .any(|i| i.kind() == "call" && is_extend_self(text(*i, source)));
     let mut module_function = false;
     let mut private = false;
     let mut hidden: Vec<String> = Vec::new();
+    let mut private_names: Vec<String> = Vec::new();
+    let mut extended: Vec<String> = Vec::new();
     let mut found = Vec::new();
     // Instance methods so far, for `module_function :name` after them.
     let mut instance: Vec<Node> = Vec::new();
-    for item in node
-        .child_by_field_name("body")
-        .map(named_children)
-        .unwrap_or_default()
-    {
+    for item in body {
         match item.kind() {
             "identifier" if text(item, source) == "module_function" && is_module => {
                 module_function = true;
             }
             "identifier" if matches!(text(item, source), "private" | "protected") => {
                 private = true;
+                module_function = false;
             }
-            "call" if text(item, source).starts_with("private_class_method") => {
-                hidden.push(text(item, source).to_string());
+            "identifier" if text(item, source) == "public" => {
+                private = false;
+                module_function = false;
+            }
+            "call"
+                if text(item, source)
+                    .split(|c: char| c.is_whitespace() || matches!(c, '(' | '\\'))
+                    .next()
+                    == Some("private_class_method") =>
+            {
+                hidden.extend(symbols(text(item, source)));
+            }
+            "call"
+                if matches!(
+                    text(item, source)
+                        .split(|c: char| c.is_whitespace() || matches!(c, '(' | '\\'))
+                        .next(),
+                    Some("private" | "protected")
+                ) =>
+            {
+                private_names.extend(symbols(text(item, source)));
+            }
+            "call"
+                if text(item, source)
+                    .split(|c: char| c.is_whitespace() || matches!(c, '(' | '\\'))
+                    .next()
+                    == Some("public") =>
+            {
+                let public = symbols(text(item, source));
+                private_names.retain(|n| !public.contains(n));
             }
             "call" if is_module && text(item, source).starts_with("module_function") => {
-                let call = text(item, source);
+                // Exact symbols: `:soundex_str` must not also name `soundex`.
+                let named = symbols(text(item, source));
                 for m in &instance {
                     let name = m
                         .child_by_field_name("name")
                         .map_or("", |n| text(n, source));
-                    if call.contains(&format!(":{name}")) {
+                    if named.iter().any(|s| s == name) {
                         found.extend(method_fn(path, &receiver, *m, source, lines));
                     }
                 }
@@ -761,8 +1184,12 @@ fn namespace(
             {
                 found.extend(method_fn(path, &receiver, item, source, lines));
             }
-            "method" if module_function && !private => {
+            "method" if (module_function || extend_self) && !private => {
+                let before = found.len();
                 found.extend(method_fn(path, &receiver, item, source, lines));
+                if !module_function {
+                    extended.extend(found[before..].iter().map(|f| f.name.clone()));
+                }
             }
             "method" if !private => instance.push(item),
             "singleton_class" => {
@@ -784,10 +1211,69 @@ fn namespace(
             _ => {}
         }
     }
-    found.retain(|f| !hidden.iter().any(|h| h.contains(&format!(":{}", f.name))));
+    found.retain(|f| !hidden.contains(&f.name));
+    found.retain(|f| !(extended.contains(&f.name) && private_names.contains(&f.name)));
     found.sort_by_key(|f| f.line);
     out.extend(found);
     scope.pop();
+}
+
+/// Ruby's operator method names, longest first so `:[]=` is not read as `[]`.
+const OPERATORS: [&str; 28] = [
+    "[]=", "===", "<=>", "[]", "==", "=~", "!=", "!~", "<=", ">=", "<<", ">>", "**", "+@", "-@",
+    "+", "-", "*", "/", "%", "<", ">", "!", "~", "&", "|", "^", "`",
+];
+
+/// The symbol literals a call names (`private :a, :b`), with a method name's `?`, `!` or `=`
+/// suffix kept (`:save!` is `save!`) and operator names whole (`:+`, `:[]=`). Skips `Foo::Bar`
+/// and `key:`, and a hash rocket (`:a=>1`) ends at `a`.
+fn symbols(call: &str) -> Vec<String> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || !c.is_ascii();
+    let chars: Vec<char> = call.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let colon = chars[i] == ':' && (i == 0 || !(chars[i - 1] == ':' || word(chars[i - 1])));
+        if !colon {
+            i += 1;
+            continue;
+        }
+        if !chars
+            .get(i + 1)
+            .is_some_and(|&c| c.is_alphabetic() || c == '_' || !c.is_ascii())
+        {
+            let rest: String = chars[i + 1..].iter().take(3).collect();
+            match OPERATORS.iter().find(|op| rest.starts_with(**op)) {
+                Some(op) => {
+                    out.push((*op).to_string());
+                    i += 1 + op.chars().count();
+                }
+                None => i += 1,
+            }
+            continue;
+        }
+        let mut end = i + 1;
+        while chars.get(end).is_some_and(|&c| word(c)) {
+            end += 1;
+        }
+        let suffix = match chars.get(end) {
+            Some('?' | '!') => true,
+            Some('=') => !matches!(chars.get(end + 1), Some('>' | '=' | '~')),
+            _ => false,
+        };
+        if suffix {
+            end += 1;
+        }
+        out.push(chars[i + 1..end].iter().collect());
+        i = end;
+    }
+    out
+}
+
+/// `extend self` or `extend(self)`, not `extend OtherModule`.
+fn is_extend_self(call: &str) -> bool {
+    let call: String = call.split_whitespace().collect::<Vec<_>>().join(" ");
+    matches!(call.as_str(), "extend self" | "extend(self)")
 }
 
 /// The receiver and method name of an export: `("Textkit::Words", "slugify")`.
@@ -814,10 +1300,126 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grouped_gems_in_parenthesized_group_go_to_dev_deps() {
+        let gemfile = r#"source "https://rubygems.org"
+gem "rake"
+group(:test) do
+  gem "rspec"
+end
+group(:development, :test) do
+  gem "factory_bot"
+end
+group :test do
+  gem "minitest"
+end
+gem "rack"
+"#;
+        let (deps, dev) = gem_names(gemfile);
+        assert_eq!(deps, ["rake", "rack"]);
+        assert_eq!(dev, ["rspec", "factory_bot", "minitest"]);
+    }
+
+    #[test]
+    fn inline_group_options_go_to_dev_deps() {
+        let gemfile = r#"source "https://rubygems.org"
+gem "rack"
+gem "rspec", group: :test
+gem "debug", "~> 1.9", groups: [:development, :test]
+gem "rubocop", :group => :development
+gem "minitest", :groups => [:test]
+gem("pry", :group=>:development)
+gem "my_group"
+gem "sinatra", require: "group: :test"
+gem "puma" # group: :test
+gem "faraday", my_group: :test
+"#;
+        let (deps, dev) = gem_names(gemfile);
+        assert_eq!(deps, ["rack", "my_group", "sinatra", "puma", "faraday"]);
+        assert_eq!(dev, ["rspec", "debug", "rubocop", "minitest", "pry"]);
+    }
+
+    #[test]
+    fn grouped_gems_in_brace_group_go_to_dev_deps() {
+        let gemfile = r#"source "https://rubygems.org"
+group :test {
+  gem "rspec"
+}
+gem "rake"
+group(:test) {
+  gem "minitest" # }
+  gem "strung", path: "vendor/{strung}"
+}
+group(:test) { gem "inline" }
+group(:test) { puts "gem \"decoy\""; gem "real" }
+group(:test) { gem "noted" } # gem "fake"
+group :test, { require: false } do
+  gem "hashdo"
+end
+group(:test) do # test tools
+  gem "commented"
+end
+group :test {
+  group(:development) {
+    gem "nested"
+  }
+  gem "outer"
+}
+gem "rack"
+"#;
+        let (deps, dev) = gem_names(gemfile);
+        assert_eq!(deps, ["rake", "rack"]);
+        assert_eq!(
+            dev,
+            [
+                "rspec",
+                "minitest",
+                "strung",
+                "inline",
+                "real",
+                "noted",
+                "hashdo",
+                "commented",
+                "nested",
+                "outer"
+            ]
+        );
+    }
+
+    #[test]
+    fn inline_group_body_stops_at_its_brace_and_later_statements_are_runtime() {
+        let gemfile = r#"source "https://rubygems.org"
+group(:test) { gem "inline" } gem "rack"
+group(:a) { gem "a" } group(:b) { gem "b" } gem "rack2"
+group :test {
+  gem "first"
+} group :dev { gem "second" } gem "rack3"
+"#;
+        let (deps, dev) = gem_names(gemfile);
+        assert_eq!(deps, ["rack", "rack2", "rack3"]);
+        assert_eq!(dev, ["inline", "a", "b", "first", "second"]);
+    }
+
+    #[test]
+    fn yard_takes_the_name_and_the_type_in_either_order() {
+        let src = "module Pad\n  # @param text [String] the text\n  # @param width [Integer] the width\n  # @return [String]\n  def self.left(text, width) = text.rjust(width)\n\n  # @param [String] text the text\n  # @param [Integer] width the width\n  # @return [String]\n  def self.right(text, width) = text.ljust(width)\nend\n";
+        let fns = exports("pad.rb", src);
+        assert_eq!(fns.len(), 2, "{fns:?}");
+        for f in &fns {
+            let types: Vec<&str> = f.params.iter().map(|p| p.ts_type.as_str()).collect();
+            assert_eq!(types, ["string", "int"], "{}: {:?}", f.name, f.params);
+            assert_eq!(f.returns, "string", "{}", f.name);
+        }
+    }
+
+    #[test]
     fn maps_yard_types() {
         assert_eq!(yard_to_ts("String, nil"), "string | undefined");
         assert_eq!(yard_to_ts("Array<Integer>"), "int[]");
         assert_eq!(yard_to_ts("Hash{String => Integer}"), "Record<string, int>");
+        assert_eq!(yard_to_ts("true, false"), "boolean");
+        assert_eq!(yard_to_ts("TrueClass, FalseClass"), "boolean");
+        assert_eq!(yard_to_ts("Boolean, nil"), "boolean | undefined");
+        assert_eq!(yard_to_ts("true, false, nil"), "boolean | undefined");
     }
 
     #[test]
@@ -849,6 +1451,24 @@ mod tests {
     }
 
     #[test]
+    fn comments_inside_the_parameter_list_are_not_parameters() {
+        let src = "module Calc\n  module_function\n\n  # @param v [Integer]\n  # @param lo [Integer]\n  # @param hi [Integer]\n  # @return [Integer]\n  \
+                   def clamp(v, # value to clamp\n            lo, hi)\n    [[v, lo].max, hi].min\n  end\nend\n";
+        let fns = exports("lib/calc.rb", src);
+        assert_eq!(fns.len(), 1, "{fns:?}");
+        assert!(fns[0].blocker.is_none(), "{:?}", fns[0].blocker);
+        let params: Vec<(&str, &str)> = fns[0]
+            .params
+            .iter()
+            .map(|p| (p.name.as_str(), p.ts_type.as_str()))
+            .collect();
+        assert_eq!(params, [("v", "int"), ("lo", "int"), ("hi", "int")]);
+        // The signature is pasted into the wrapper: a `#` left in it would comment out the rest.
+        let prototype = fns[0].prototype.as_deref().unwrap();
+        assert!(!prototype.contains('#'), "{prototype}");
+    }
+
+    #[test]
     fn module_function_with_names_and_inferred_numbers() {
         let src = "module Shellwords\n  def shellsplit(line)\n    line\n  end\n  module_function :shellsplit\n\n  \
                    def helper(x) = x\n\n  def scale(x, factor)\n    x * factor\n  end\n  module_function :scale\nend\n";
@@ -857,5 +1477,252 @@ mod tests {
         assert_eq!(names, ["shellsplit", "scale"]);
         assert_eq!(fns[0].params[0].ts_type, "unknown");
         assert_eq!(fns[1].params[0].ts_type, "number");
+    }
+
+    #[test]
+    fn module_function_symbol_that_extends_another_name_is_not_a_second_export() {
+        // text gem's soundex.rb: `:soundex_str` used to match `soundex` as a substring.
+        let src = "module Soundex\n  def soundex(s)\n    s\n  end\n  module_function :soundex\n\n  \
+                   private\n\n  def soundex_str(s)\n    s\n  end\n  module_function :soundex_str\nend\n";
+        let fns = exports("lib/soundex.rb", src);
+        let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["soundex"]);
+    }
+
+    #[test]
+    fn module_function_symbols_keep_their_bang_and_setter_suffixes() {
+        // `:save!` names `save!`, not `save`: exporting `save` again would stop `bridge`.
+        let src = "module Store\n  def save(x)\n    x\n  end\n  module_function :save\n\n  \
+                   def save!(x)\n    x\n  end\n  module_function :save!\nend\n";
+        let fns = exports("lib/store.rb", src);
+        let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["save", "save!"]);
+        assert_eq!(
+            symbols("module_function :a, :b?, :c!, :d=, :e"),
+            ["a", "b?", "c!", "d=", "e"]
+        );
+        assert_eq!(symbols("private :x=>1, Foo::Bar, key: :y"), ["x", "y"]);
+    }
+
+    #[test]
+    fn module_function_operator_symbols_stay_listed() {
+        // `def +(x)` exported with `module_function :+` is listed (and kept in Ruby by
+        // `method_fn`'s name check), not dropped because `:+` is not a word.
+        let src = "module Ops\n  def +(x)\n    x\n  end\n  module_function :+\n\n  \
+                   def [](i)\n    i\n  end\n  module_function :[]\nend\n";
+        let fns = exports("lib/ops.rb", src);
+        let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["+", "[]"]);
+        assert_eq!(
+            symbols("module_function :+, :[]=, :<=>, :-@, :==, :!, :a"),
+            ["+", "[]=", "<=>", "-@", "==", "!", "a"]
+        );
+    }
+
+    #[test]
+    fn extend_self_exports_the_public_methods() {
+        let src = "module Slug\n  def size(text) = text.length\n\n  extend self\n\n  \
+                   # @param text [String]\n  # @return [String]\n  \
+                   def make(text) = text.downcase.gsub(/\\s+/, \"-\")\n\n  \
+                   def tidy(text) = text\n  private_class_method :tidy\n\n  \
+                   private\n\n  def helper(text) = text\nend\n";
+        let fns = exports("lib/slug.rb", src);
+        let names: Vec<(String, String)> = fns.iter().map(receiver).collect();
+        assert_eq!(
+            names,
+            [
+                ("Slug".to_string(), "size".to_string()),
+                ("Slug".to_string(), "make".to_string()),
+            ]
+        );
+        assert_eq!(fns[1].params[0].ts_type, "string");
+        assert_eq!(fns[1].returns, "string");
+    }
+
+    #[test]
+    fn private_class_method_symbol_that_extends_another_name_does_not_hide_it() {
+        let src = "module Clamp\n  def self.clamp(v) = v\n  def self.clamp_all(v) = v\n  \
+                   def self.continued(v) = v\n  def self.a\u{0301}(v) = v\n  \
+                   private_class_method :clamp_all\n  \
+                   private_class_method\\\n    :continued\n  \
+                   private_class_method :a\u{0301}\nend\n";
+        let names: Vec<String> = exports("lib/clamp.rb", src)
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(names, ["clamp"]);
+    }
+
+    #[test]
+    fn extend_of_another_module_exports_nothing() {
+        let src = "module Slug\n  extend Helpers\n\n  def make(text) = text\nend\n\n\
+                   class Box\n  extend self\n\n  def make(text) = text\nend\n";
+        assert!(exports("lib/slug.rb", src).is_empty());
+    }
+
+    #[test]
+    fn a_default_in_parentheses_keeps_its_parentheses() {
+        let src = "module Pad\n  def self.left(text, width = (4 * 2))\n    text.rjust(width)\n  end\n  \
+                   def self.right text, width = (4 * 2)\n    text.ljust(width)\n  end\nend\n";
+        let fns = exports("lib/pad.rb", src);
+        assert_eq!(signature(&fns[0]), "text, width = (4 * 2)");
+        assert_eq!(signature(&fns[1]), "text, width = (4 * 2)");
+    }
+
+    #[test]
+    fn a_default_that_names_a_constant_stays_in_ruby() {
+        let src = "module Dd\n  module Core\n    SEP = \"-\"\n    DEFAULTS = { sep: \"-\" }\n\
+                   def self.slug(text, sep = SEP)\n      text.split(\" \").join(sep)\n    end\n\
+                   def self.scoped(text, sep = Core::SEP)\n      text.split(\" \").join(sep)\n    end\n\
+                   def self.table(text, sep = DEFAULTS[:sep])\n      text.split(\" \").join(sep)\n    end\n\
+                   def self.keyword(text, sep: SEP)\n      text.split(\" \").join(sep)\n    end\n\
+                   def self.plain(text, sep = \"-\")\n      text.split(\" \").join(sep)\n    end\n\
+                   def self.many(text, n = 0, w = (4 * 2), xs = [], on = true, x = nil)\n      text * n\n    end\n\
+                   end\nend\n";
+        let fns = exports("lib/dd/core.rb", src);
+        let blocker = |name: &str| {
+            fns.iter()
+                .find(|f| f.name == name)
+                .unwrap_or_else(|| panic!("{name} not in {fns:?}"))
+                .blocker
+                .clone()
+        };
+        assert_eq!(
+            blocker("slug").as_deref(),
+            Some("has a default that names a constant (`SEP`)")
+        );
+        assert_eq!(
+            blocker("scoped").as_deref(),
+            Some("has a default that names a constant (`Core::SEP`)")
+        );
+        assert_eq!(
+            blocker("table").as_deref(),
+            Some("has a default that names a constant (`DEFAULTS`)")
+        );
+        assert_eq!(
+            blocker("keyword").as_deref(),
+            Some("has a default that names a constant (`SEP`)")
+        );
+        assert_eq!(blocker("plain"), None);
+        assert_eq!(blocker("many"), None);
+    }
+
+    #[test]
+    fn gemfile_blocks_that_open_and_close_on_one_line_or_with_begin_keep_the_group() {
+        let one_line = "source \"https://rubygems.org\"\ngroup :test do\n  if ENV[\"CI\"] then gem \"ci_reporter\" end\n  gem \"rspec\"\nend\ngem \"rack\"\n";
+        let (deps, dev) = gem_names(one_line);
+        assert_eq!(deps, ["rack"]);
+        assert_eq!(dev, ["ci_reporter", "rspec"]);
+        let begin = "source \"https://rubygems.org\"\ngroup :development do\n  begin\n    gem \"pry\"\n  rescue LoadError\n  end\n  gem \"rubocop\"\nend\ngem \"rack\"\n";
+        let (deps, dev) = gem_names(begin);
+        assert_eq!(deps, ["rack"]);
+        assert_eq!(dev, ["pry", "rubocop"]);
+        let nested = "group :test do\n  if true then if false then gem \"optional\" end\n  end\n  gem \"rspec\"\nend\ngem \"rack\"\n";
+        let (deps, dev) = gem_names(nested);
+        assert_eq!(deps, ["rack"]);
+        assert_eq!(dev, ["optional", "rspec"]);
+        let same_line = "group :test do\n  begin gem \"pry\"; end\nend\ngem \"rack\"\n";
+        let (deps, dev) = gem_names(same_line);
+        assert_eq!(deps, ["rack"]);
+        assert_eq!(dev, ["pry"]);
+    }
+
+    #[test]
+    fn private_with_a_name_hides_it_and_public_ends_a_private_section() {
+        let src = "module Slug\n  extend self\n\n  def make(text) = text\n\n  def helper(text) = text\n  private :helper\n\n  \
+                   private\n\n  def hidden(text) = text\n\n  public\n\n  def shown(text) = text\nend\n";
+        let fns = exports("lib/slug.rb", src);
+        let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["make", "shown"]);
+        let src = "module Slug\n  extend self\n\n  def helper(text) = text\n  private :helper\n  public :helper\nend\n";
+        let fns = exports("lib/slug.rb", src);
+        assert_eq!(fns.len(), 1, "public :helper makes it public again");
+        let src =
+            "module Slug\n  module_function\n  private\n  public\n\n  def make(text) = text\nend\n";
+        assert!(
+            exports("lib/slug.rb", src).is_empty(),
+            "an instance method after `public` is no module function"
+        );
+    }
+
+    #[test]
+    fn a_format_string_is_not_typed_as_a_number() {
+        let src = "module Fmt\n  def self.show(fmt)\n    fmt % 3\n  end\n\n  def self.half(n)\n    10 % n\n  end\nend\n";
+        let fns = exports("lib/fmt.rb", src);
+        assert_eq!(fns[0].params[0].ts_type, "unknown");
+        assert_eq!(fns[1].params[0].ts_type, "number");
+    }
+
+    #[test]
+    fn a_literal_default_names_its_dialect_type() {
+        assert_eq!(literal_type("\"-\""), Some("string"));
+        assert_eq!(literal_type("'0'"), Some("string"));
+        assert_eq!(literal_type("true"), Some("boolean"));
+        assert_eq!(literal_type("false"), Some("boolean"));
+        assert_eq!(literal_type("0"), Some("int"));
+        assert_eq!(literal_type("-3"), Some("int"));
+        assert_eq!(literal_type("1_000"), Some("int"));
+        assert_eq!(literal_type("-1_000"), Some("int"));
+        assert_eq!(literal_type("0xff"), Some("int"));
+        assert_eq!(literal_type("0xFF_00"), Some("int"));
+        assert_eq!(literal_type("-0b11"), Some("int"));
+        assert_eq!(literal_type("0o17"), Some("int"));
+        assert_eq!(literal_type("1.5"), Some("number"));
+        assert_eq!(literal_type("1_000.5"), Some("number"));
+        assert_eq!(literal_type("-1_000.5"), Some("number"));
+        assert_eq!(literal_type("SEP"), None);
+        assert_eq!(literal_type("_100"), None);
+        assert_eq!(literal_type("100_"), None);
+        assert_eq!(literal_type("0x_ff"), None);
+        assert_eq!(literal_type("1__0"), None);
+        assert_eq!(literal_type("inf"), None);
+    }
+
+    #[test]
+    fn scans_division_and_integer_operator_assignments() {
+        let facts = scan("x = a / b\nx /= 2\nx %= 3\ny = a ** b\ny **= 2\ny <<= 1\n");
+        assert_eq!(
+            facts.risks.get(&Risk::DivisionSemantics).map(Vec::as_slice),
+            Some(&[1, 2, 3][..])
+        );
+        assert_eq!(
+            facts.risks.get(&Risk::IntegerSemantics).map(Vec::as_slice),
+            Some(&[4, 5, 6][..])
+        );
+    }
+
+    #[test]
+    fn resolves_parent_relative_requires_without_treating_dots_as_gem() {
+        let ws = Workspace {
+            packages: vec![Package {
+                name: "app".into(),
+                dir: String::new(),
+                src_root: "lib".into(),
+                deps: Vec::new(),
+                dev_deps: Vec::new(),
+                namespaces: Vec::new(),
+            }],
+            files: Vec::new(),
+        };
+        let index = HashMap::from([("lib/helper.rb", 0usize), ("lib/sub/local.rb", 1usize)]);
+        assert!(matches!(
+            resolve("lib/sub/app.rb", "../helper", &index, &ws),
+            crate::lang::Resolution::File(0)
+        ));
+        assert!(matches!(
+            resolve("lib/sub/app.rb", "../../outside", &index, &ws),
+            crate::lang::Resolution::Unresolved
+        ));
+        assert!(matches!(
+            resolve("lib/sub/app.rb", "./local", &index, &ws),
+            crate::lang::Resolution::File(1)
+        ));
+    }
+
+    #[test]
+    fn gemfile_with_utf8_bom_keeps_first_group_as_dev_deps() {
+        let (deps, dev) = gem_names("\u{feff}group :test do\n  gem \"rspec\"\nend\ngem \"rack\"\n");
+        assert_eq!(deps, ["rack"]);
+        assert_eq!(dev, ["rspec"]);
     }
 }

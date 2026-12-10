@@ -28,6 +28,7 @@ export const docsNav: NavGroup[] = [
     title: 'Concepts',
     items: [
       { title: 'The loop', path: '/docs/concepts/the-loop' },
+      { title: 'Only the slow part', path: '/docs/concepts/go' },
       { title: 'Profile and analyze', path: '/docs/concepts/analyze' },
       { title: 'Bridge', path: '/docs/concepts/bridge' },
       { title: 'Record', path: '/docs/concepts/record' },
@@ -35,6 +36,7 @@ export const docsNav: NavGroup[] = [
       { title: 'Diff and known diffs', path: '/docs/concepts/diff' },
       { title: 'Bench', path: '/docs/concepts/bench' },
       { title: 'Shadow', path: '/docs/concepts/shadow' },
+      { title: 'Switch on and off', path: '/docs/concepts/switch' },
       { title: 'Gate', path: '/docs/concepts/gate' },
       { title: 'Coverage', path: '/docs/concepts/coverage' },
       { title: 'Batches and hot paths', path: '/docs/concepts/batches' },
@@ -55,6 +57,9 @@ export const docsNav: NavGroup[] = [
       { title: 'Java', path: '/docs/languages/java' },
       { title: 'PHP', path: '/docs/languages/php' },
       { title: 'C#', path: '/docs/languages/csharp' },
+      { title: 'Kotlin', path: '/docs/languages/kotlin' },
+      { title: 'PowerShell', path: '/docs/languages/powershell' },
+      { title: 'Swift', path: '/docs/languages/swift' },
     ],
   },
   {
@@ -67,6 +72,14 @@ export const docsNav: NavGroup[] = [
       { title: 'Lift', path: '/docs/whole-apps/lift' },
       { title: 'Servers', path: '/docs/whole-apps/servers' },
       { title: 'Libraries', path: '/docs/whole-apps/libraries' },
+    ],
+  },
+  {
+    key: 'guides',
+    title: 'Guides',
+    items: [
+      { title: 'Porting guide', path: '/docs/guides/porting' },
+      { title: 'Rollout', path: '/docs/guides/rollout' },
     ],
   },
   {

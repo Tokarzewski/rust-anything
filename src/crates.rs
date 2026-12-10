@@ -14,11 +14,12 @@ struct Entry {
     crates: String,
     fit: Fit,
     note: String,
+    tooling: bool,
 }
 
 fn table() -> &'static BTreeMap<String, Vec<Entry>> {
     static PARSED: OnceLock<BTreeMap<String, Vec<Entry>>> = OnceLock::new();
-    PARSED.get_or_init(|| parse(TABLE).unwrap_or_default())
+    PARSED.get_or_init(|| parse(TABLE).expect("src/crates.toml is embedded and must parse"))
 }
 
 fn parse(text: &str) -> Result<BTreeMap<String, Vec<Entry>>, String> {
@@ -53,6 +54,7 @@ fn parse(text: &str) -> Result<BTreeMap<String, Vec<Entry>>, String> {
                 crates: text("crates").to_string(),
                 fit,
                 note: text("note").to_string(),
+                tooling: t.get("tooling").and_then(|v| v.as_bool()).unwrap_or(false),
             });
         }
         out.insert(lang.to_string(), entries);
@@ -65,14 +67,17 @@ pub fn find(lang: &str, name: &str) -> Option<CrateMatch> {
     table()
         .get(lang)?
         .iter()
-        .find(|e| {
+        .enumerate()
+        .find(|(_, e)| {
             e.names.iter().any(|n| n == name)
                 || e.prefixes.iter().any(|p| name.starts_with(p.as_str()))
         })
-        .map(|e| CrateMatch {
+        .map(|(row, e)| CrateMatch {
             crates: &e.crates,
             fit: e.fit,
             note: &e.note,
+            row,
+            tooling: e.tooling,
         })
 }
 
@@ -91,10 +96,34 @@ pub fn longest_prefix(lang: &str, name: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    /// A row that says "a maintained crate does the same job" must not hedge in its own note, and
+    /// no row may name a crate that is deprecated.
+    #[test]
+    fn a_good_fit_does_not_hedge_and_no_row_names_a_deprecated_crate() {
+        for (lang, entries) in table() {
+            for e in entries {
+                let note = e.note.to_ascii_lowercase();
+                if e.fit == Fit::Good {
+                    assert!(
+                        !note.starts_with("check"),
+                        "{lang}: {:?} is `good` but its note hedges: {}",
+                        e.names,
+                        e.note
+                    );
+                }
+                assert!(
+                    !e.crates.split(',').any(|c| c.trim() == "serde_yaml"),
+                    "{lang}: {:?} names serde_yaml, which is deprecated: use serde_yaml_ng",
+                    e.names
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_table_parses_and_every_entry_names_something() {
         let parsed = parse(TABLE).unwrap();
-        assert_eq!(parsed.len(), 9);
+        assert_eq!(parsed.len(), 10);
         for (lang, entries) in &parsed {
             for e in entries {
                 assert!(
@@ -305,7 +334,7 @@ mod tests {
             ("better-sqlite3", "rusqlite", Fit::Good),
             ("papaparse", "csv", Fit::Good),
             ("cheerio", "scraper", Fit::Partial),
-            ("marked", "pulldown-cmark, comrak", Fit::Good),
+            ("marked", "pulldown-cmark, comrak", Fit::Partial),
             ("helmet", "tower-http", Fit::Good),
             ("multer", "multer", Fit::Partial),
             ("inquirer", "dialoguer", Fit::Good),
@@ -385,5 +414,64 @@ mod tests {
             longest_prefix("kotlin", "androidx.core.content.ContextCompat"),
             None
         );
+    }
+
+    #[test]
+    fn laravel_maps_to_laravel_rust_and_other_php_frameworks_stay_rewrites() {
+        let laravel = find("php", "laravel/framework").unwrap();
+        assert_eq!(
+            (laravel.crates, laravel.fit),
+            ("laravel-rust", Fit::Partial)
+        );
+        assert!(laravel.note.contains("beta"), "{}", laravel.note);
+        for name in [
+            "slim/slim",
+            "symfony/framework-bundle",
+            "laminas/laminas-mvc",
+            "cakephp/cakephp",
+            "yiisoft/yii2",
+        ] {
+            let m = find("php", name).unwrap_or_else(|| panic!("php: {name}"));
+            assert_eq!((m.crates, m.fit), ("axum", Fit::None), "php: {name}");
+        }
+    }
+
+    #[test]
+    fn python_service_libraries_map_or_are_kept() {
+        for (name, crates, fit) in [
+            ("redis", "redis", Fit::Good),
+            ("websockets", "tokio-tungstenite", Fit::Good),
+            ("websocket", "tokio-tungstenite", Fit::Good),
+            ("pyjwt", "jsonwebtoken", Fit::Good),
+            ("jwt", "jsonwebtoken", Fit::Good),
+            ("jose", "jsonwebtoken", Fit::Good),
+            ("authlib", "-", Fit::None),
+            ("bcrypt", "argon2, bcrypt", Fit::Good),
+            ("grpcio", "tonic", Fit::Good),
+            ("grpc", "tonic", Fit::Good),
+            ("protobuf", "prost", Fit::Good),
+            ("google.protobuf", "prost", Fit::Good),
+            ("tenacity", "backon", Fit::Good),
+            ("structlog", "tracing", Fit::Good),
+            ("aiofiles", "tokio::fs", Fit::Good),
+            ("motor", "mongodb", Fit::Good),
+            ("boto3", "aws-sdk-* (per service)", Fit::Partial),
+            ("celery", "apalis", Fit::Partial),
+            ("paramiko", "russh", Fit::Partial),
+            ("scipy", "ndarray, statrs", Fit::Partial),
+            ("scikit-learn", "linfa", Fit::Partial),
+            ("matplotlib", "plotters", Fit::Partial),
+            ("uvicorn", "axum", Fit::None),
+        ] {
+            let m = find("python", name).unwrap_or_else(|| panic!("python: {name}"));
+            assert_eq!((m.crates, m.fit), (crates, fit), "python: {name}");
+        }
+        // Rows that already answered keep answering.
+        assert_eq!(
+            find("python", "requests").map(|m| m.crates),
+            Some("reqwest")
+        );
+        assert_eq!(find("python", "pillow").map(|m| m.crates), Some("image"));
+        assert!(find("python", "left-pad").is_none());
     }
 }

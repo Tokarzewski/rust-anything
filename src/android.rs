@@ -4,8 +4,9 @@
 //! its ABIs instead. This links with the NDK's clang directly, so `cargo-ndk` is not needed:
 //! the only moving parts are the linker path and the Rust target.
 //!
-//! The recording step still runs on a desktop JVM (phase 3, on-device recording, is not
-//! implemented). What this adds is a library Gradle can package: `<crate>/jniLibs/<abi>/lib*.so`.
+//! `record` and `diff` run on a desktop JVM, or under ART on a connected device with `--profile
+//! android --device` (see `android_device`). What this adds is a library Gradle can package:
+//! `<crate>/jniLibs/<abi>/lib*.so`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -160,7 +161,7 @@ pub fn build(crate_dir: &Path, manifest: &Manifest, opts: &Options) -> Result<Re
         .clone()
         .unwrap_or_else(|| crate_dir.join("jniLibs"));
     let lib = manifest.lib_name();
-    let target_dir = crate_dir.join("target");
+    let target_dir = crate::cache::target_for(crate_dir)?.dir;
     let mut libraries = Vec::new();
     for abi in abis {
         let linker = bin.join(format!("{}{}-clang", abi.clang_prefix(), opts.api));
@@ -172,6 +173,7 @@ pub fn build(crate_dir: &Path, manifest: &Manifest, opts: &Options) -> Result<Re
                 MIN_API
             );
         }
+        let started = std::time::SystemTime::now();
         let mut cmd = Command::new("cargo");
         cmd.args([
             "build",
@@ -211,7 +213,7 @@ pub fn build(crate_dir: &Path, manifest: &Manifest, opts: &Options) -> Result<Re
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        crate::harness::install(&built, &dest)?;
+        crate::harness::install_dated(&built, &dest, crate_dir, started)?;
         libraries.push(Library {
             abi: abi.name(),
             path: dest,
@@ -493,8 +495,9 @@ fn check_alignment(readelf: &str) -> Result<()> {
         .collect();
     if !misaligned.is_empty() {
         bail!(
-            "{} LOAD segment(s) are not 16 KB aligned: {}",
-            misaligned.len(),
+            "{} {} not 16 KB aligned: {}",
+            crate::report::count(misaligned.len(), "LOAD segment"),
+            if misaligned.len() == 1 { "is" } else { "are" },
             misaligned[0]
         );
     }
@@ -564,7 +567,14 @@ mod tests {
             check_alignment(&bad)
                 .unwrap_err()
                 .to_string()
-                .contains("16 KB")
+                .starts_with("2 LOAD segments are not 16 KB aligned: ")
+        );
+        let one_bad = aligned.replacen("0x4000\n", "0x1000\n", 1);
+        assert!(
+            check_alignment(&one_bad)
+                .unwrap_err()
+                .to_string()
+                .starts_with("1 LOAD segment is not 16 KB aligned: ")
         );
         assert!(check_alignment("no segments here").is_err());
     }

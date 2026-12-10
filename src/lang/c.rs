@@ -1,8 +1,8 @@
 //! C: build folders, `#include`s, risks, and exported functions whose signatures a drop-in
 //! `extern "C"` replacement can take over: scalars and `const char *` in, scalars out.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use tree_sitter::Node;
@@ -18,7 +18,7 @@ fn language() -> tree_sitter::Language {
     tree_sitter_c::LANGUAGE.into()
 }
 
-const SKIP_DIRS: &[&str] = &[
+pub(crate) const SKIP_DIRS: &[&str] = &[
     "build",
     "dist",
     "target",
@@ -28,6 +28,9 @@ const SKIP_DIRS: &[&str] = &[
     "fixtures",
     "examples",
     "docs",
+    // CMake's compiler probes (`CMakeFiles/<version>/CompilerIdC/CMakeCCompilerId.c`) in a build
+    // folder of any name.
+    "CMakeFiles",
 ];
 
 pub fn discover(root: &Path) -> Result<Workspace> {
@@ -147,7 +150,7 @@ fn join(dir: &str, rest: &str) -> String {
 
 pub fn scan(source: &str) -> FileFacts {
     let mut facts = FileFacts {
-        loc: syntax::loc(source),
+        loc: syntax::loc(source, crate::lang::Lang::C),
         ..FileFacts::default()
     };
     let Some(tree) = syntax::parse(&language(), source) else {
@@ -361,12 +364,8 @@ pub fn lookup(header: &str) -> Option<CrateMatch> {
 
 /// A C scalar type: (dialect type, Rust type in the port, Rust type at the C ABI, ctypes name).
 pub fn scalar(c: &str) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
-    let c = c
-        .split_whitespace()
-        .filter(|w| *w != "const")
-        .collect::<Vec<_>>()
-        .join(" ");
-    Some(match c.as_str() {
+    let spellings = spellings(c);
+    Some(match spellings.first()?.as_str() {
         "int" | "signed int" | "signed" => ("int", "i32", "std::ffi::c_int", "c_int"),
         "unsigned" | "unsigned int" => ("int", "u32", "std::ffi::c_uint", "c_uint"),
         "short" | "short int" | "signed short" => ("int", "i16", "std::ffi::c_short", "c_short"),
@@ -392,12 +391,36 @@ pub fn scalar(c: &str) -> Option<(&'static str, &'static str, &'static str, &'st
         "uint64_t" => ("int", "u64", "u64", "c_uint64"),
         "size_t" => ("int", "usize", "usize", "c_size_t"),
         "ssize_t" | "ptrdiff_t" | "intptr_t" => ("int", "isize", "isize", "c_ssize_t"),
+        "uintptr_t" => ("int", "usize", "usize", "c_size_t"),
         "float" => ("number", "f32", "f32", "c_float"),
         "double" => ("number", "f64", "f64", "c_double"),
         "bool" | "_Bool" => ("boolean", "bool", "bool", "c_bool"),
         "void" => ("void", "()", "()", "None"),
-        _ => return None,
+        _ => return spellings[1..].iter().find_map(|spelling| scalar(spelling)),
     })
+}
+
+/// The spellings of one C type worth trying, in order: C allows the integer specifiers in any
+/// order (`long unsigned int`), and `int` is implied (`signed long int` is `signed long`).
+fn spellings(c: &str) -> Vec<String> {
+    let mut words: Vec<&str> = c
+        .split_whitespace()
+        .filter(|w| !QUALIFIERS.contains(w))
+        .collect();
+    // Sign, then size, then the base type: the order the table's own spellings use.
+    let rank = |w: &str| match w {
+        "signed" | "unsigned" => 0,
+        "short" | "long" => 1,
+        "int" | "char" | "double" | "float" | "void" | "_Bool" | "bool" => 2,
+        _ => 3,
+    };
+    words.sort_by_key(|w| rank(w));
+    let sorted = words.join(" ");
+    let mut out = vec![sorted.clone()];
+    if let Some(without_int) = sorted.strip_suffix(" int").filter(|rest| !rest.is_empty()) {
+        out.push(without_int.to_string());
+    }
+    out
 }
 
 /// The C type of a declarator: base type plus pointers (`const char *`), and the name.
@@ -467,27 +490,32 @@ pub fn typedefs(root: &Path) -> HashMap<String, String> {
 /// (`typedef struct AVRational { int num, den; } AVRational;`), by the name a declaration uses
 /// (`AVRational`, `struct AVRational`).
 fn project_types(root: &Path) -> (HashMap<String, String>, HashMap<String, Fields>) {
-    let mut raw = HashMap::new();
-    let mut bodies = HashMap::new();
-    let mut aliases = HashMap::new();
-    for entry in crate::walk::builder(root)
+    let files: Vec<PathBuf> = crate::walk::builder(root)
         .require_git(false)
         .build()
         .flatten()
-    {
-        if !entry
-            .path()
-            .extension()
-            .is_some_and(|e| e == "h" || e == "c")
-        {
-            continue;
-        }
-        if let Ok(source) = std::fs::read_to_string(entry.path()) {
-            let Some(tree) = syntax::parse(&language(), &source) else {
-                continue;
-            };
-            collect_typedefs_in(tree.root_node(), &source, &mut raw);
-            collect_structs(tree.root_node(), &source, &mut bodies, &mut aliases);
+        .map(ignore::DirEntry::into_path)
+        .filter(|p| p.extension().is_some_and(|e| e == "h" || e == "c"))
+        .collect();
+    // Parse in parallel; fold the files in walk order, so a name defined twice resolves as it did
+    // one file at a time.
+    let parsed = crate::analyze::par_map(&files, 8 << 20, |path| {
+        let source = std::fs::read_to_string(path).ok()?;
+        let tree = syntax::parse(&language(), &source)?;
+        let (mut raw, mut bodies, mut aliases) = Default::default();
+        collect_typedefs_in(tree.root_node(), &source, &mut raw);
+        let opaque = collect_structs(tree.root_node(), &source, &mut bodies, &mut aliases);
+        Some((raw, bodies, aliases, opaque))
+    });
+    let mut raw = HashMap::new();
+    let mut bodies = HashMap::new();
+    let mut aliases = HashMap::new();
+    for (r, b, a, opaque) in parsed.into_iter().flatten() {
+        raw.extend(r);
+        bodies.extend(b);
+        aliases.extend(a);
+        for name in opaque {
+            bodies.remove(&name);
         }
     }
     let mut out = HashMap::new();
@@ -614,7 +642,7 @@ fn collect_structs(
     source: &str,
     bodies: &mut HashMap<String, Fields>,
     aliases: &mut HashMap<String, String>,
-) {
+) -> Vec<String> {
     let mut opaque = Vec::new();
     syntax::walk(root, |node| match node.kind() {
         "struct_specifier" if node.child_by_field_name("body").is_some() => {
@@ -652,9 +680,10 @@ fn collect_structs(
         }
         _ => {}
     });
-    for name in opaque {
-        bodies.remove(&name);
+    for name in &opaque {
+        bodies.remove(name);
     }
+    opaque
 }
 
 /// Makes `exports` read these typedefs and structs on this thread, for the project `root` it is
@@ -681,13 +710,22 @@ fn struct_type(c_type: &str) -> Option<String> {
     Some(format!("struct:{bare}:{}", fields.join(",")))
 }
 
+/// Type qualifiers that do not change the type: `volatile unsigned char *` is a `char *` buffer.
+const QUALIFIERS: [&str; 3] = ["const", "volatile", "restrict"];
+
+fn without_qualifiers(base: &str) -> String {
+    base.split_whitespace()
+        .filter(|w| !QUALIFIERS.contains(w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A declared type with typedefs and enums replaced by their scalar, `const` kept.
 fn resolve_type(c_type: &str) -> String {
     let stars = c_type.matches('*').count();
     let base = c_type.trim_end_matches(['*', ' ']).trim();
     let is_const = base.split_whitespace().any(|w| w == "const");
-    let bare: Vec<&str> = base.split_whitespace().filter(|w| *w != "const").collect();
-    let bare = bare.join(" ");
+    let bare = without_qualifiers(base);
     let resolved = if bare.starts_with("enum ") {
         "int".to_string()
     } else {
@@ -719,12 +757,7 @@ fn pointee(c_type: &str) -> Option<(String, bool)> {
     }
     let base = normalized.trim_end_matches(['*', ' ']).trim();
     let is_const = base.split_whitespace().any(|w| w == "const");
-    let bare = base
-        .split_whitespace()
-        .filter(|w| *w != "const")
-        .collect::<Vec<_>>()
-        .join(" ");
-    Some((bare, is_const))
+    Some((without_qualifiers(base), is_const))
 }
 
 fn is_integer(c_type: &str) -> bool {
@@ -741,6 +774,20 @@ fn classify_params(types: &[(String, Option<String>)]) -> Vec<Result<String, Str
     let mut out: Vec<Option<Result<String, String>>> = vec![None; types.len()];
     let lens = |out: &[Option<Result<String, String>>], i: usize| -> bool {
         out[i].is_none() && is_integer(&types[i].0)
+    };
+    // A parameter named like a count right after the pointer: `(int *xs, int n)`.
+    let length_follows = |i: usize| {
+        i + 1 < types.len()
+            && is_integer(&types[i + 1].0)
+            && types[i + 1].1.as_deref().is_some_and(|len| {
+                // `n` is a count only after something that is plainly an array (`xs`, `buf`):
+                // `(int *num, int *den, int64_t n, int64_t d)` has no array in it.
+                lengthy(len)
+                    || (matches!(
+                        len.to_ascii_lowercase().as_str(),
+                        "n" | "cap" | "num" | "total"
+                    ) && types[i].1.as_deref().is_some_and(arrayish))
+            })
     };
     for (i, (ty, _)) in types.iter().enumerate() {
         if let Some((base, true)) = pointee(ty)
@@ -787,6 +834,20 @@ fn classify_params(types: &[(String, Option<String>)]) -> Vec<Result<String, Str
             out[j] = Some(Ok(format!("len:{i}")));
         }
     }
+    // A string and its length (`const char *s, size_t len`), the length not belonging to a buffer
+    // before it: the original reads `len` bytes, which need not end at the NUL, and an
+    // independent random length reads past the literal.
+    for (i, (ty, _)) in types.iter().enumerate() {
+        if matches!(&out[i], Some(Ok(k)) if k == "string")
+            && length_follows(i)
+            && out[i + 1].is_none()
+        {
+            out[i] = Some(Err(format!(
+                "passes a string (`{ty}`) and its length (`{}`) as separate parameters",
+                types[i + 1].1.as_deref().unwrap_or("len")
+            )));
+        }
+    }
     for (i, (ty, _)) in types.iter().enumerate() {
         if out[i].is_some() || !is_char_pointer_pointer(ty) {
             continue;
@@ -815,13 +876,37 @@ fn classify_params(types: &[(String, Option<String>)]) -> Vec<Result<String, Str
                 Some((base, false)) if BYTE_TYPES.contains(&base.as_str()) => Err(format!(
                     "writes to a buffer (`{ty}`) whose size is not a parameter"
                 )),
+                // `(int *xs, int n)` is an array and its length, not one cell the function writes.
                 Some((base, false)) if scalar(&base).is_some_and(|(d, ..)| d != "void") => {
-                    Ok("out".into())
+                    match types.iter().position(|(t, _)| std::ptr::eq(t, ty)) {
+                        Some(i) if length_follows(i) => Err(format!(
+                            "passes an array (`{ty}`) and its length (`{}`) as separate parameters",
+                            types[i + 1].1.as_deref().unwrap_or("n")
+                        )),
+                        _ => Ok("out".into()),
+                    }
                 }
                 _ => classify(ty),
             })
         })
         .collect()
+}
+
+/// Whether a parameter name says it holds a count of elements or bytes.
+fn lengthy(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "nmemb" || n.contains("len") || n.contains("size") || n.contains("count")
+}
+
+/// Whether a pointer parameter's name says it is an array or a buffer.
+fn arrayish(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    (n.len() > 1 && n.ends_with('s'))
+        || [
+            "arr", "buf", "data", "list", "vec", "elem", "items", "values", "src", "dst",
+        ]
+        .iter()
+        .any(|k| n.contains(k))
 }
 
 /// Whether `c_type` is `char **` or `const char **`.
@@ -873,6 +958,236 @@ fn allocates(body: Node, source: &str) -> bool {
     found
 }
 
+const VARIADIC: &str = "is variadic";
+
+/// Whether an export's signature can cross the C ABI bridge. A parameter or return it cannot
+/// carry is typed `unknown` by [`exports`]; what the body does (`getenv`, `rand`) is not looked at.
+pub fn crosses_abi(f: &ExportedFn) -> bool {
+    f.blocker.as_deref() != Some(VARIADIC)
+        && f.returns != "unknown"
+        && f.params.iter().all(|p| p.ts_type != "unknown")
+}
+
+fn first_non_comment(node: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .find(|child| child.kind() != "comment")
+}
+
+/// The bound name and, for a function, the declarator that owns its parameters.
+fn binding(mut decl: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
+    let mut function = None;
+    loop {
+        match decl.kind() {
+            "identifier" => return Some((decl, function)),
+            "function_declarator" => function = Some(decl),
+            "pointer_declarator" | "array_declarator" => function = None,
+            _ => {}
+        }
+        decl = if decl.kind() == "parenthesized_declarator" {
+            first_non_comment(decl)?
+        } else {
+            decl.child_by_field_name("declarator")?
+        };
+    }
+}
+
+fn matching_calls<'tree, 's>(
+    body: Node<'tree>,
+    parameters: Option<Node<'tree>>,
+    source: &'s str,
+    matches_name: impl Fn(&str) -> bool,
+) -> Vec<(&'s str, Node<'tree>)> {
+    let mut shadowed = HashMap::<&str, Vec<std::ops::Range<usize>>>::new();
+    for param in parameters.into_iter().flat_map(named_children) {
+        if let Some((name, _)) = param.child_by_field_name("declarator").and_then(binding)
+            && matches_name(text(name, source))
+        {
+            let name = text(name, source);
+            shadowed.entry(name).or_default().push(body.byte_range());
+        }
+    }
+
+    let mut calls = Vec::new();
+    syntax::walk(body, |node| match node.kind() {
+        "declaration" => {
+            let scope = std::iter::successors(node.parent(), |n| n.parent())
+                .find(|n| matches!(n.kind(), "compound_statement" | "for_statement"));
+            let Some(scope) = scope else { return };
+            let mut cursor = node.walk();
+            for decl in node.children_by_field_name("declarator", &mut cursor) {
+                let decl = if decl.kind() == "init_declarator" {
+                    let Some(inner) = decl.child_by_field_name("declarator") else {
+                        continue;
+                    };
+                    inner
+                } else {
+                    decl
+                };
+                if let Some((name, None)) = binding(decl)
+                    && matches_name(text(name, source))
+                {
+                    shadowed
+                        .entry(text(name, source))
+                        .or_default()
+                        .push(decl.end_byte()..scope.end_byte());
+                }
+            }
+        }
+        "call_expression" => {
+            let Some(mut callee) = node.child_by_field_name("function") else {
+                return;
+            };
+            while callee.kind() == "parenthesized_expression" {
+                let Some(inner) = first_non_comment(callee) else {
+                    return;
+                };
+                callee = inner;
+            }
+            let name = text(callee, source);
+            if callee.kind() == "identifier" && matches_name(name) {
+                calls.push((name, node, callee.start_byte()));
+            }
+        }
+        _ => {}
+    });
+    calls
+        .into_iter()
+        .filter(|(name, _, pos)| {
+            !shadowed
+                .get(name)
+                .is_some_and(|scopes| scopes.iter().any(|scope| scope.contains(pos)))
+        })
+        .map(|(name, call, _)| (name, call))
+        .collect()
+}
+
+fn is_static(node: Node<'_>, source: &str) -> bool {
+    named_children(node)
+        .iter()
+        .any(|c| c.kind() == "storage_class_specifier" && text(*c, source) == "static")
+}
+
+/// Start from the printers and follow reverse edges so recursive helpers are visited once.
+/// Maps each printing function defined in the file to whether it is `static`.
+fn printing_helpers<'s>(definitions: &[Node<'_>], source: &'s str) -> HashMap<&'s str, bool> {
+    let mut is_static_by_name = HashMap::<&'s str, bool>::new();
+    let helpers: Vec<_> = definitions
+        .iter()
+        .copied()
+        .filter_map(|node| {
+            let static_fn = is_static(node, source);
+            let (name, function) = binding(node.child_by_field_name("declarator")?)?;
+            let function = function?;
+            let body = node.child_by_field_name("body")?;
+            let name = text(name, source);
+            is_static_by_name.insert(name, static_fn);
+            Some((name, function.child_by_field_name("parameters"), body))
+        })
+        .collect();
+    let names: HashSet<_> = is_static_by_name.keys().copied().collect();
+    let mut printing = HashSet::new();
+    let mut callers = HashMap::<&str, Vec<&str>>::new();
+    for (name, parameters, body) in helpers {
+        for (callee, call) in matching_calls(body, parameters, source, |name| {
+            names.contains(name) || super::effects::c_output_name(name)
+        }) {
+            if names.contains(callee) {
+                callers.entry(callee).or_default().push(name);
+            } else if callee != "write"
+                || call
+                    .child_by_field_name("arguments")
+                    .and_then(first_non_comment)
+                    .is_some_and(|fd| super::effects::is_console_descriptor(text(fd, source)))
+            {
+                printing.insert(name);
+            }
+        }
+    }
+    let mut pending: Vec<_> = printing.iter().copied().collect();
+    while let Some(name) = pending.pop() {
+        for &caller in callers.get(name).into_iter().flatten() {
+            if printing.insert(caller) {
+                pending.push(caller);
+            }
+        }
+    }
+    printing
+        .into_iter()
+        .map(|name| (name, is_static_by_name[name]))
+        .collect()
+}
+
+fn is_include_guard(node: Node<'_>, source: &str) -> bool {
+    if node.kind() != "preproc_ifdef"
+        || node.child_by_field_name("alternative").is_some()
+        || !text(node, source).starts_with("#ifndef")
+    {
+        return false;
+    }
+    let Some(name) = node.child_by_field_name("name") else {
+        return false;
+    };
+    named_children(node).get(1).is_some_and(|def| {
+        def.kind() == "preproc_def"
+            && def
+                .child_by_field_name("name")
+                .is_some_and(|n| text(n, source) == text(name, source))
+    })
+}
+
+fn collect_function_definitions<'t>(
+    node: Node<'t>,
+    source: &str,
+    conditional: bool,
+    out: &mut Vec<(Node<'t>, bool)>,
+) {
+    let alternative = node.child_by_field_name("alternative");
+    let condition = node
+        .child_by_field_name("condition")
+        .map(|c| text(c, source).trim());
+    let (skip_body, skip_alternative) = match node.kind() {
+        "preproc_if" | "preproc_elif" => (condition == Some("0"), condition == Some("1")),
+        _ => (false, false),
+    };
+    let (body_conditional, alternative_conditional) = match node.kind() {
+        "preproc_if" => (
+            conditional || condition != Some("1"),
+            conditional || condition != Some("0"),
+        ),
+        "preproc_ifdef" => (conditional || !is_include_guard(node, source), true),
+        "preproc_elif" | "preproc_elifdef" => (true, true),
+        _ => (conditional, conditional),
+    };
+    for child in named_children(node) {
+        if alternative.is_some_and(|alt| alt.id() == child.id()) {
+            if !skip_alternative {
+                collect_function_definitions(child, source, alternative_conditional, out);
+            }
+            continue;
+        }
+        if skip_body {
+            continue;
+        }
+        match child.kind() {
+            "function_definition" => out.push((child, body_conditional)),
+            "preproc_if"
+            | "preproc_ifdef"
+            | "preproc_else"
+            | "preproc_elif"
+            | "preproc_elifdef"
+            | "linkage_specification"
+            | "declaration_list" => {
+                collect_function_definitions(child, source, body_conditional, out)
+            }
+            _ => {}
+        }
+    }
+}
+
+const CONDITIONAL: &str =
+    "defined inside an `#if`/`#ifdef` block: it may not be compiled into the recorded library";
+
 /// Non-`static` function definitions in `.c` files.
 pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
     if !path.ends_with(".c") {
@@ -881,15 +1196,13 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
     let Some(tree) = syntax::parse(&language(), source) else {
         return Vec::new();
     };
+    let mut collected = Vec::new();
+    collect_function_definitions(tree.root_node(), source, false, &mut collected);
+    let definitions: Vec<_> = collected.iter().map(|&(node, _)| node).collect();
+    let printing = printing_helpers(&definitions, source);
     let mut out = Vec::new();
-    for node in named_children(tree.root_node()) {
-        if node.kind() != "function_definition" {
-            continue;
-        }
-        if named_children(node)
-            .iter()
-            .any(|c| c.kind() == "storage_class_specifier" && text(*c, source) == "static")
-        {
+    for (node, conditional) in collected {
+        if is_static(node, source) {
             continue;
         }
         let base = base_type(node, source);
@@ -921,7 +1234,7 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
         if let Some(list) = function.child_by_field_name("parameters") {
             for (i, p) in named_children(list).into_iter().enumerate() {
                 if p.kind() == "variadic_parameter" {
-                    blocker = Some("is variadic".to_string());
+                    blocker = Some(VARIADIC.to_string());
                     continue;
                 }
                 if p.kind() != "parameter_declaration" {
@@ -990,6 +1303,33 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
                 "unknown".into()
             }),
         };
+        if blocker.is_none() {
+            let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+            blocker = super::effects::reason(super::Lang::C, &names, text(node, source));
+        }
+        if blocker.is_none()
+            && !printing.is_empty()
+            && let Some(body) = node.child_by_field_name("body")
+            && let Some(&(helper, _)) = matching_calls(
+                body,
+                function.child_by_field_name("parameters"),
+                source,
+                |callee| callee != name.as_str() && printing.contains_key(callee),
+            )
+            .first()
+        {
+            let kind = if printing[helper] {
+                "static helper"
+            } else {
+                "helper"
+            };
+            blocker = Some(format!(
+                "prints through {kind} `{helper}`: the recording only compares return values, not output"
+            ));
+        }
+        if conditional {
+            blocker.get_or_insert_with(|| CONDITIONAL.to_string());
+        }
         out.push(ExportedFn {
             name,
             file: path.to_string(),
@@ -1007,6 +1347,20 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
             ..Default::default()
         });
     }
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for f in &out {
+        *counts.entry(f.name.clone()).or_default() += 1;
+    }
+    let mut seen_conditional = HashSet::new();
+    out.retain_mut(|f| {
+        if counts.get(&f.name).copied().unwrap_or(0) > 1 {
+            f.blocker
+                .get_or_insert_with(|| "defined more than once across conditional branches".into());
+            seen_conditional.insert(f.name.clone())
+        } else {
+            true
+        }
+    });
     out
 }
 
@@ -1022,7 +1376,9 @@ pub fn called_implementations(root: &Path, unit: &str, ported: &[&str]) -> Vec<s
     };
     let mut callees = std::collections::HashSet::new();
     let mut headers = Vec::new();
-    for function in named_children(tree.root_node()) {
+    let mut definitions = Vec::new();
+    collect_function_definitions(tree.root_node(), &source, false, &mut definitions);
+    for (function, _) in definitions {
         let name = function
             .child_by_field_name("declarator")
             .map(|mut d| {
@@ -1036,7 +1392,7 @@ pub fn called_implementations(root: &Path, unit: &str, ported: &[&str]) -> Vec<s
                     .map_or("", |n| text(n, &source))
             })
             .unwrap_or("");
-        if function.kind() != "function_definition" || !ported.contains(&name) {
+        if !ported.contains(&name) {
             continue;
         }
         syntax::walk(function, |node| {
@@ -1055,12 +1411,17 @@ pub fn called_implementations(root: &Path, unit: &str, ported: &[&str]) -> Vec<s
             headers.push(text(path, &source).trim_matches('"').to_string());
         }
     });
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let unit_canon = root.join(unit).canonicalize().ok();
     let dir = Path::new(unit).parent().unwrap_or(Path::new(""));
     let mut out = Vec::new();
     for header in headers {
         let Some(stem) = header.strip_suffix(".h") else {
             continue;
         };
+        if Path::new(stem).is_absolute() {
+            continue;
+        }
         let mut candidates = vec![
             root.join(dir).join(format!("{stem}.c")),
             root.join(format!("{stem}.c")),
@@ -1068,10 +1429,19 @@ pub fn called_implementations(root: &Path, unit: &str, ported: &[&str]) -> Vec<s
         if let Some((_, rest)) = stem.split_once('/') {
             candidates.push(root.join(format!("{rest}.c")));
         }
-        let Some(file) = candidates.into_iter().find(|c| c.is_file()) else {
+        let Some(file) = candidates
+            .into_iter()
+            .filter_map(|c| c.canonicalize().ok())
+            .find(|c| c.starts_with(&root_canon) && c.is_file())
+            .and_then(|c| c.strip_prefix(&root_canon).ok().map(|rel| root.join(rel)))
+        else {
             continue;
         };
-        if file == root.join(unit) || out.contains(&file) {
+        if unit_canon
+            .as_ref()
+            .is_some_and(|u| file.canonicalize().is_ok_and(|f| &f == u))
+            || out.contains(&file)
+        {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -1091,8 +1461,10 @@ pub fn defines_main(source: &str) -> bool {
     let Some(tree) = syntax::parse(&language(), source) else {
         return false;
     };
-    named_children(tree.root_node()).into_iter().any(|n| {
-        n.kind() == "function_definition"
+    let mut definitions = Vec::new();
+    collect_function_definitions(tree.root_node(), source, false, &mut definitions);
+    definitions.into_iter().any(|(n, conditional)| {
+        !conditional
             && n.child_by_field_name("declarator")
                 .and_then(|d| d.child_by_field_name("declarator"))
                 .is_some_and(|i| text(i, source) == "main")
@@ -1102,6 +1474,145 @@ pub fn defines_main(source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_volatile_byte_buffer_is_still_a_buffer() {
+        // `volatile` does not change the type: the parameter is a `char *` buffer, not an out scalar.
+        assert_eq!(
+            pointee("volatile unsigned char *"),
+            Some(("unsigned char".to_string(), false))
+        );
+        assert_eq!(
+            pointee("const volatile char *"),
+            Some(("char".to_string(), true))
+        );
+        assert_eq!(resolve_type("volatile unsigned char *"), "unsigned char*");
+        assert_eq!(scalar("volatile unsigned long"), scalar("unsigned long"));
+    }
+
+    #[test]
+    fn specifiers_may_come_in_any_order_and_int_is_implied() {
+        // C allows `long unsigned int`; the table keeps one spelling of each type.
+        assert_eq!(scalar("long unsigned int"), scalar("unsigned long"));
+        assert_eq!(scalar("unsigned long int"), scalar("unsigned long"));
+        assert_eq!(scalar("signed long int"), scalar("signed long"));
+        assert_eq!(scalar("int unsigned"), scalar("unsigned int"));
+        assert_eq!(scalar("short unsigned int"), scalar("unsigned short"));
+        assert_eq!(scalar("const unsigned long int"), scalar("unsigned long"));
+        // `uintptr_t` is a pointer-sized unsigned integer.
+        assert_eq!(scalar("uintptr_t").map(|t| t.1), Some("usize"));
+        assert_eq!(scalar("uintptr_t").map(|t| t.0), Some("int"));
+    }
+
+    #[test]
+    fn printing_reaches_callers_through_local_static_helpers() {
+        let exports = exports(
+            "demo.c",
+            r#"
+                #include <stdio.h>
+                #include <unistd.h>
+                static int relay(int n);
+                static int emit(int n) {
+                    if (n > 0) return relay(n - 1);
+                    printf("%d\n", n);
+                    return n;
+                }
+                static int relay(int n) { return emit(n); }
+                static int twice(int n) { return n * 2; }
+                int announce(int n) { return relay(n); }
+                int quiet(int n) { return twice(n); }
+                static int log_fd(int n) { write(STDOUT_FILENO, "x", 1); return n; }
+                int announce_fd(int n) { return (log_fd)(n); }
+                int log_value(int n) { printf("value %d\n", n); return n; }
+                int add_logged(int a, int b) { log_value(a); return a + b; }
+                int countdown_logged(int n) {
+                    if (n > 0) return countdown_logged(n - 1);
+                    return log_value(0);
+                }
+                int start_countdown(int n) { return countdown_logged(n); }
+                int shadowed(int n) {
+                    int (*emit)(int) = twice;
+                    return emit(n);
+                }
+                int outside_shadow(int n) {
+                    {
+                        int (*emit)(int) = twice;
+                        n = emit(n);
+                    }
+                    return emit(n);
+                }
+                int member(int n) {
+                    struct callbacks { int (*emit)(int); } ops = { twice };
+                    return ops.emit(n);
+                }
+            "#,
+        );
+        let blocker = |name: &str| {
+            exports
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap()
+                .blocker
+                .as_deref()
+        };
+        assert!(blocker("announce").is_some_and(|why| why.contains("static helper `relay`")));
+        assert!(blocker("announce_fd").is_some_and(|why| why.contains("static helper `log_fd`")));
+        assert!(blocker("outside_shadow").is_some_and(|why| why.contains("static helper `emit`")));
+        assert!(blocker("log_value").is_some_and(|why| why.starts_with("prints (`printf`)")));
+        assert!(
+            blocker("add_logged")
+                .is_some_and(|why| why.starts_with("prints through helper `log_value`")),
+            "{:?}",
+            blocker("add_logged")
+        );
+        assert!(
+            blocker("countdown_logged")
+                .is_some_and(|why| why.starts_with("prints through helper `log_value`")),
+            "{:?}",
+            blocker("countdown_logged")
+        );
+        assert!(
+            blocker("start_countdown")
+                .is_some_and(|why| why.starts_with("prints through helper `countdown_logged`")),
+            "{:?}",
+            blocker("start_countdown")
+        );
+        for name in ["quiet", "shadowed", "member"] {
+            assert_eq!(blocker(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn printing_helpers_use_calls_and_their_own_parameter_scope() {
+        let exports = exports(
+            "demo.c",
+            r#"
+                #include <stdio.h>
+                static int emit(int n) { printf("%d\n", n); return n; }
+                static int twice(int n) { return n * 2; }
+                int commented(int n) {
+                    int (/* note */ *emit)(int) = twice;
+                    return emit(n);
+                }
+                int comment_before_callee(int n) { return (/* note */ emit)(n); }
+                static int (*relay(int (*emit)(int), int n))(int) {
+                    emit(n);
+                    return twice;
+                }
+                int callback(int n) { return relay(twice, n)(n); }
+                static int identity(int n) { int printf(const char *, ...); return n; }
+                int prototype(int n) { return identity(n); }
+                static int init_print(int n) { int written = printf("%d\n", n); return written; }
+                int initializer(int n) { return init_print(n); }
+            "#,
+        );
+        let kept: Vec<_> = exports
+            .iter()
+            .filter(|entry| entry.blocker.is_some())
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(kept, ["comment_before_callee", "initializer"]);
+    }
 
     #[test]
     fn reads_drop_in_candidates() {
@@ -1140,6 +1651,30 @@ mod tests {
         assert!(found[4].blocker.as_deref().unwrap().contains("pointer"));
         assert!(found[5].blocker.as_deref().unwrap().contains("variadic"));
         assert!(defines_main(source));
+    }
+
+    #[test]
+    fn an_array_pointer_and_a_string_with_a_length_stay_in_c() {
+        // One-cell outs for an array read out of bounds, and a random length over a literal reads
+        // past it: both recorded as garbage and `SIGSEGV`, so the functions are kept.
+        let found = exports(
+            "a.c",
+            "int sum_arr(int *xs, int n) { return xs[0] + n; }\n\
+             void double_all(int *xs, int n) { xs[0] *= 2; }\n\
+             int count_a(const char *s, size_t len) { return (int)len; }\n\
+             void swap(int *a, int *b) { int t = *a; *a = *b; *b = t; }\n",
+        );
+        for f in &found[..3] {
+            assert!(
+                f.blocker
+                    .as_deref()
+                    .is_some_and(|b| b.contains("separate parameters")),
+                "{}: {:?}",
+                f.name,
+                f.blocker
+            );
+        }
+        assert_eq!(found[3].blocker, None);
     }
 
     #[test]
@@ -1241,6 +1776,106 @@ mod tests {
     }
 
     #[test]
+    fn project_types_parsed_in_parallel_match_one_file_at_a_time() {
+        let root = std::env::temp_dir().join(format!("ra-types-par-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // The same names defined in many files, a struct made opaque by a later file, and a
+        // typedef chain: what wins depends on the order the files are folded in.
+        for i in 0..40 {
+            let ty = ["int", "long", "unsigned char"][i % 3];
+            let opaque = if i % 7 == 0 {
+                "struct s0 { int *p; };\n"
+            } else {
+                ""
+            };
+            let text = format!(
+                "typedef {ty} Dup;\ntypedef Dup Chain{i};\nstruct s{i} {{ Dup a; int b; }};\n\
+                 struct s0 {{ Dup x; }};\ntypedef struct s{i} Alias{};\n{opaque}",
+                i % 5
+            );
+            std::fs::write(root.join(format!("f{i}.h")), text).unwrap();
+        }
+        let (mut raw, mut bodies, mut aliases) = (HashMap::new(), HashMap::new(), HashMap::new());
+        for entry in crate::walk::builder(&root)
+            .require_git(false)
+            .build()
+            .flatten()
+        {
+            if entry.path().extension().is_some_and(|e| e == "h") {
+                let source = std::fs::read_to_string(entry.path()).unwrap();
+                let tree = syntax::parse(&language(), &source).unwrap();
+                collect_typedefs_in(tree.root_node(), &source, &mut raw);
+                collect_structs(tree.root_node(), &source, &mut bodies, &mut aliases);
+            }
+        }
+        let (types, structs) = project_types(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        // The folded `raw` resolves through chains; compare the entries that need no resolving.
+        assert_eq!(
+            types.get("Dup"),
+            raw.get("Dup").filter(|t| scalar(t).is_some())
+        );
+        assert!(types.len() >= 2);
+        for (name, fields) in &bodies {
+            if let Some(got) = structs.get(name) {
+                assert_eq!(got.len(), fields.len(), "{name}");
+            }
+        }
+        assert_eq!(
+            structs.contains_key("struct s0"),
+            bodies.contains_key("struct s0")
+        );
+        // An alias is there only when the struct it names is (`struct s0` may end up opaque).
+        assert_eq!(
+            structs.contains_key("Alias0"),
+            aliases
+                .get("Alias0")
+                .is_some_and(|target| structs.contains_key(target))
+        );
+    }
+
+    #[test]
+    fn an_opaque_struct_drops_earlier_files_and_a_later_definition_restores_it() {
+        let int_x: Fields = vec![("int".into(), "x".into())];
+        // The walk is not sorted: write the files, read the order they are walked in, then give
+        // the first walked file the definition, the second the opaque one and the third a
+        // redefinition.
+        let texts = [
+            "struct S { int x; };\n",
+            "struct S { int *p; };\n",
+            "struct S { int x; };\n",
+        ];
+        let root = std::env::temp_dir().join(format!("ra-opaque-par-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["a.h", "b.h", "c.h"] {
+            std::fs::write(root.join(name), "").unwrap();
+        }
+        let walked: Vec<PathBuf> = crate::walk::builder(&root)
+            .require_git(false)
+            .build()
+            .flatten()
+            .map(ignore::DirEntry::into_path)
+            .filter(|p| p.extension().is_some_and(|e| e == "h"))
+            .collect();
+        assert_eq!(walked.len(), 3);
+        for (path, text) in walked.iter().zip(texts) {
+            std::fs::write(path, text).unwrap();
+        }
+        // Definition, then opaque: gone. Empty the last file instead of removing it, so its
+        // directory entry (and so the walk order) stays put when it is rewritten below.
+        std::fs::write(&walked[2], "").unwrap();
+        let (_, structs) = project_types(&root);
+        assert!(!structs.contains_key("struct S"), "{structs:?}");
+        // Definition, opaque, then a redefinition: the last one stands.
+        std::fs::write(&walked[2], texts[2]).unwrap();
+        let (_, structs) = project_types(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(structs.get("struct S"), Some(&int_x));
+    }
+
+    #[test]
     fn counts_the_implementations_ported_functions_call() {
         let root = std::env::temp_dir().join(format!("ra-called-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1280,5 +1915,83 @@ mod tests {
         );
         let specs: Vec<&str> = facts.imports.iter().map(|i| i.specifier.as_str()).collect();
         assert_eq!(specs, ["a.h", "<stdlib.h>"]);
+    }
+
+    #[test]
+    fn finds_exports_and_main_inside_preprocessor_and_extern_c_blocks() {
+        let src = "#ifndef GUARD_C\n\
+                   #define GUARD_C\n\
+                   #ifdef FEATURE\n\
+                   static void log_msg(void) { puts(\"hi\"); }\n\
+                   int feat(int x) { return x + 1; }\n\
+                   int notify(int x) { log_msg(); return x; }\n\
+                   #endif\n\
+                   extern \"C\" {\n\
+                   int in_extern_c(int x) { return x * 2; }\n\
+                   }\n\
+                   #if 0\n\
+                   int absent(int x) { return x + 1; }\n\
+                   int main(void) { return 0; }\n\
+                   #endif\n\
+                   #if 1\n\
+                   int picked(int x) { return x + 1; }\n\
+                   #else\n\
+                   int picked(int x) { return x + 2; }\n\
+                   #endif\n\
+                   #ifdef ALT\n\
+                   int branch_fn(int x) { return x + 1; }\n\
+                   #else\n\
+                   int branch_fn(int x) { return x + 2; }\n\
+                   #endif\n\
+                   #endif\n";
+        let fns = exports("guarded.c", src);
+        let summary: Vec<(&str, bool)> = fns
+            .iter()
+            .map(|f| (f.name.as_str(), f.blocker.is_none()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("feat", false),
+                ("notify", false),
+                ("in_extern_c", true),
+                ("picked", true),
+                ("branch_fn", false),
+            ]
+        );
+        assert_eq!(fns[0].blocker.as_deref(), Some(CONDITIONAL));
+        assert!(
+            fns[1]
+                .blocker
+                .as_deref()
+                .is_some_and(|b| b.contains("prints")),
+            "{:?}",
+            fns[1].blocker
+        );
+        assert_eq!(fns[4].blocker.as_deref(), Some(CONDITIONAL));
+        assert!(!defines_main(src));
+        assert!(!defines_main(
+            "#ifdef STANDALONE\nint main(void) { return 0; }\n#endif\n"
+        ));
+        assert!(defines_main(
+            "#if 1\nint main(void) { return 0; }\n#endif\n"
+        ));
+        assert!(defines_main(
+            "#ifndef APP_C\n#define APP_C\nint main(void) { return 0; }\n#endif\n"
+        ));
+        assert!(defines_main("extern \"C\" int main(void) { return 0; }\n"));
+    }
+
+    #[test]
+    fn library_with_an_ifdef_self_test_main_keeps_its_exports() {
+        let src = "int add(int a, int b) { return a + b; }\n\
+                   #ifdef TEST_MAIN\n\
+                   int main(void) { return add(1, 2) == 3 ? 0 : 1; }\n\
+                   #endif\n";
+        assert!(!defines_main(src));
+        let fns = exports("lib.c", src);
+        assert_eq!(fns.len(), 1);
+        assert_eq!(fns[0].name, "add");
+        assert_eq!(fns[0].blocker, None);
     }
 }

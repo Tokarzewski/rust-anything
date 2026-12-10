@@ -46,33 +46,45 @@ pub struct Workspace {
 /// Folders that never hold product code.
 const SKIP_DIRS: &[&str] = &[
     "node_modules",
-    "dist",
-    "build",
-    "out",
-    "target",
-    "coverage",
     "fixtures",
     "__fixtures__",
     "__snapshots__",
     "playground",
     "examples",
 ];
+/// Build output, skipped beside a `package.json` (or at the root): `src/commands/build` is code.
+const OUTPUT_DIRS: &[&str] = &["dist", "build", "out", "target", "coverage"];
 pub(crate) const SOURCE_EXTS: &[&str] = &["ts", "mts", "cts", "js", "mjs", "cjs"];
 pub(crate) const UI_EXTS: &[&str] = &["tsx", "jsx", "vue", "svelte", "astro"];
 const TEST_DIRS: &[&str] = &["test", "tests", "__tests__", "e2e"];
 
+/// Whether discovery skips the folder named `name` under `parent`, in the repository `top`,
+/// because of that name. The obligation registry asks here too, so the folders it calls skipped
+/// are the ones the walk below leaves out.
+pub(crate) fn skips(top: &Path, parent: Option<&Path>, name: &str) -> bool {
+    SKIP_DIRS.contains(&name)
+        || (OUTPUT_DIRS.contains(&name)
+            && parent.is_some_and(|parent| parent == top || parent.join("package.json").is_file()))
+}
+
 pub fn discover(root: &Path) -> Result<Workspace> {
     let mut manifests = Vec::new();
     let mut candidates = Vec::new();
-    let walker = crate::walk::filtered(root, |entry| {
+    let top = root.to_path_buf();
+    let walker = crate::walk::filtered(root, move |entry| {
+        let name = entry.file_name().to_string_lossy();
         !(entry.file_type().is_some_and(|t| t.is_dir())
-            && SKIP_DIRS.contains(&entry.file_name().to_string_lossy().as_ref()))
+            && skips(&top, entry.path().parent(), &name))
     })
     .hidden(true)
     .require_git(false)
     .build();
     for entry in walker {
-        let entry = entry?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) if e.depth().is_some_and(|d| d > 0) => continue,
+            Err(e) => return Err(e.into()),
+        };
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
@@ -87,10 +99,10 @@ pub fn discover(root: &Path) -> Result<Workspace> {
         }
     }
 
-    let mut packages = manifests
+    let mut packages: Vec<Package> = manifests
         .iter()
-        .map(|rel| read_package(root, rel))
-        .collect::<Result<Vec<_>>>()?;
+        .filter_map(|rel| read_package(root, rel).ok())
+        .collect();
     if !packages.iter().any(|p| p.dir.is_empty()) {
         let name = root
             .canonical()
@@ -157,8 +169,9 @@ fn classify(rel: &str) -> Option<FileKind> {
 
 fn read_package(root: &Path, rel: &str) -> Result<Package> {
     let text = std::fs::read_to_string(root.join(rel)).with_context(|| format!("reading {rel}"))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let json: serde_json::Value =
-        serde_json::from_str(&text).with_context(|| format!("parsing {rel}"))?;
+        serde_json::from_str(text).with_context(|| format!("parsing {rel}"))?;
     let dir = rel
         .strip_suffix("package.json")
         .unwrap_or("")
@@ -228,5 +241,120 @@ mod tests {
         assert_eq!(classify("src/types.d.ts"), None);
         assert_eq!(classify("vite.config.ts"), None);
         assert_eq!(classify("README.md"), None);
+    }
+
+    #[test]
+    fn reads_package_json_with_utf8_bom() {
+        let root = std::env::temp_dir().join(format!("ra-ts-bom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            "\u{feff}{\"name\":\"demo\",\"version\":\"1.0.0\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/index.ts"),
+            "export const f = (a: number) => a + 1;\n",
+        )
+        .unwrap();
+
+        let pkg = read_package(&root, "package.json").unwrap();
+        assert_eq!(pkg.name, "demo");
+        let ws = discover(&root).unwrap();
+        assert_eq!(ws.packages.len(), 1);
+        assert_eq!(ws.packages[0].name, "demo");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn tree(tag: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("ra-ts-discover-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (path, text) in files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        root
+    }
+
+    fn paths(ws: &Workspace) -> Vec<&str> {
+        ws.files.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    #[test]
+    fn a_template_package_json_does_not_stop_the_walk() {
+        let root = tree(
+            "template",
+            &[
+                ("package.json", r#"{"name":"a"}"#),
+                ("src/index.ts", "export const f = (a: number) => a + 1\n"),
+                (
+                    "templates/app/package.json",
+                    "{\n  \"name\": \"<%= name %>\",\n  \"private\": <%= isPrivate %>\n}\n",
+                ),
+            ],
+        );
+        let ws = discover(&root).unwrap();
+        assert_eq!(paths(&ws), ["src/index.ts"]);
+        assert_eq!(ws.packages.len(), 1);
+        assert_eq!(ws.packages[0].name, "a");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_folder_does_not_stop_the_walk() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tree(
+            "unreadable",
+            &[
+                ("package.json", r#"{"name":"b"}"#),
+                ("src/index.ts", "export const f = (a: number) => a + 1\n"),
+                ("secret/x.ts", "export const g = 1\n"),
+            ],
+        );
+        let secret = root.join("secret");
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read_dir(&secret).is_ok();
+        let ws = discover(&root);
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        if readable {
+            return;
+        }
+        assert_eq!(paths(&ws.unwrap()), ["src/index.ts"]);
+    }
+
+    #[test]
+    fn build_output_names_are_skipped_only_beside_a_package_json() {
+        let root = tree(
+            "nested-build",
+            &[
+                ("package.json", r#"{"name":"cli"}"#),
+                ("src/commands/build/index.ts", "export const b = 1\n"),
+                ("src/commands/serve/index.ts", "export const s = 1\n"),
+                ("src/out/index.ts", "export const o = 1\n"),
+                ("build/index.js", "exports.b = 1\n"),
+                ("dist/index.js", "exports.d = 1\n"),
+                ("packages/x/package.json", r#"{"name":"x"}"#),
+                ("packages/x/dist/index.js", "exports.d = 1\n"),
+                ("packages/x/lib/index.ts", "export const x = 1\n"),
+                ("src/node_modules/y/index.js", "exports.y = 1\n"),
+            ],
+        );
+        let ws = discover(&root).unwrap();
+        assert_eq!(
+            paths(&ws),
+            [
+                "packages/x/lib/index.ts",
+                "src/commands/build/index.ts",
+                "src/commands/serve/index.ts",
+                "src/out/index.ts",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

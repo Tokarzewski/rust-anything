@@ -18,13 +18,13 @@ fn language() -> tree_sitter::Language {
     tree_sitter_go::LANGUAGE.into()
 }
 
-const SKIP_DIRS: &[&str] = &["vendor", "testdata", "node_modules", "target", ".git"];
+pub(crate) const SKIP_DIRS: &[&str] = &["vendor", "testdata", "node_modules", "target", ".git"];
 
 // ---- discovery -------------------------------------------------------------------------------
 
 /// The first value on a single-line go.mod directive.
 pub(crate) fn mod_directive<'a>(go_mod: &'a str, directive: &str) -> Option<&'a str> {
-    go_mod.lines().find_map(|line| {
+    super::without_bom(go_mod).lines().find_map(|line| {
         let mut words = line.split_whitespace();
         if words.next()? != directive {
             return None;
@@ -41,7 +41,7 @@ pub fn module_path(go_mod: &str) -> Option<String> {
 fn requirements(go_mod: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_block = false;
-    for line in go_mod.lines() {
+    for line in super::without_bom(go_mod).lines() {
         let line = line.trim();
         if line.starts_with("require (") {
             in_block = true;
@@ -93,11 +93,12 @@ pub fn discover(root: &Path) -> Result<Workspace> {
             .map_or(String::new(), |(d, _)| d.to_string());
         if name == "go.mod" {
             let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+            let text = super::without_bom(&text);
             modules.push(Package {
-                name: module_path(&text).unwrap_or_else(|| dir.clone()),
+                name: module_path(text).unwrap_or_else(|| dir.clone()),
                 src_root: dir.clone(),
                 dir,
-                deps: requirements(&text),
+                deps: requirements(text),
                 dev_deps: Vec::new(),
                 namespaces: Vec::new(),
             });
@@ -150,7 +151,7 @@ pub fn discover(root: &Path) -> Result<Workspace> {
 
 pub fn scan(source: &str) -> FileFacts {
     let mut facts = FileFacts {
-        loc: syntax::loc(source),
+        loc: syntax::loc(source, crate::lang::Lang::Go),
         ..FileFacts::default()
     };
     let Some(tree) = syntax::parse(&language(), source) else {
@@ -165,6 +166,39 @@ pub fn scan(source: &str) -> FileFacts {
             .or_default()
             .push(syntax::line(node))
     };
+    // Names declared with a map type: `m := map[..]..{}`, `make(map[..]..)`, `var m map[..]..`,
+    // a parameter or struct field of type `map[..]..`.
+    let mut maps: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let map_value = |t: &str| {
+        let t = t.trim();
+        t.starts_with("map[") || t.starts_with("make(map[") || t.starts_with("maps.")
+    };
+    syntax::walk(root, |node| match node.kind() {
+        "short_var_declaration" => {
+            if let (Some(l), Some(r)) = (
+                node.child_by_field_name("left"),
+                node.child_by_field_name("right"),
+            ) && map_value(text(r, source))
+            {
+                maps.extend(text(l, source).split(',').map(|n| n.trim().to_string()));
+            }
+        }
+        "var_spec" | "parameter_declaration" | "field_declaration" => {
+            let typed = node
+                .child_by_field_name("type")
+                .is_some_and(|t| map_value(text(t, source)));
+            let valued = node
+                .child_by_field_name("value")
+                .is_some_and(|v| map_value(text(v, source)));
+            if typed || valued {
+                let mut cursor = node.walk();
+                for name in node.children_by_field_name("name", &mut cursor) {
+                    maps.insert(text(name, source).to_string());
+                }
+            }
+        }
+        _ => {}
+    });
     syntax::walk(root, |node| match node.kind() {
         "import_spec" => {
             if let Some(path) = node.child_by_field_name("path") {
@@ -222,10 +256,15 @@ pub fn scan(source: &str) -> FileFacts {
         "defer_statement" => add(&mut facts, Risk::Exceptions, node),
         "range_clause" => {
             facts.loops += 1;
-            if node
-                .child_by_field_name("right")
-                .is_some_and(|r| text(r, source).contains("map"))
-            {
+            // `range counts` where `counts := map[string]int{}`: the text of the operand does not
+            // say "map", the name's declaration does. `range s.items` names the field. Only a map
+            // literal, a `maps.` call or a name declared as a map counts: `range bitmap` over a
+            // slice has "map" in its name and ranges in index order.
+            if node.child_by_field_name("right").is_some_and(|r| {
+                let r = text(r, source);
+                let last = r.rsplit('.').next().unwrap_or(r).trim();
+                map_value(r.trim_start_matches(['(', ' '])) || maps.contains(last)
+            }) {
                 add(&mut facts, Risk::UnorderedIteration, node);
             }
         }
@@ -307,8 +346,25 @@ fn direct_struct_fields(struct_type: Node<'_>) -> Vec<Node<'_>> {
         .unwrap_or_default()
 }
 
-/// Exported struct types of a file: name to dialect object type, from their JSON field names.
-fn structs(root: Node, source: &str) -> HashMap<String, String> {
+/// Struct types of a file by name: the dialect object type built from their JSON field names, or
+/// the reason a struct that has a field JSON cannot carry stays in Go.
+type Structs = HashMap<String, Result<String, String>>;
+
+/// The first field of a struct that never crosses the bridge, with why: an unexported field, or
+/// one tagged `json:"-"`. The generated wrapper writes only the visible fields onto the wire, so
+/// the port would never see this field's value.
+fn hidden_field(field: &str, json_name: Option<&str>) -> Option<&'static str> {
+    if json_name == Some("-") {
+        Some("is tagged `json:\"-\"`")
+    } else if field != "_" && !field.starts_with(char::is_uppercase) {
+        Some("is unexported, which JSON cannot carry")
+    } else {
+        None
+    }
+}
+
+/// Struct types of a file: name to dialect object type, from their JSON field names.
+fn structs(root: Node, source: &str) -> Structs {
     let mut out = HashMap::new();
     for decl in named_children(root)
         .into_iter()
@@ -327,8 +383,10 @@ fn structs(root: Node, source: &str) -> HashMap<String, String> {
             if ty.kind() != "struct_type" {
                 continue;
             }
+            let type_name = text(name, source).to_string();
             let mut fields = Vec::new();
             let mut ok = true;
+            let mut hidden = None;
             for n in direct_struct_fields(ty) {
                 let field_type = n
                     .child_by_field_name("type")
@@ -348,10 +406,16 @@ fn structs(root: Node, source: &str) -> HashMap<String, String> {
                     ok = false; // embedded field
                 }
                 for field in names {
-                    if !field.starts_with(char::is_uppercase) || json_name.as_deref() == Some("-") {
+                    if field == "_" {
                         continue;
                     }
-                    match go_to_ts(field_type, &HashMap::new()) {
+                    if let Some(why) = hidden_field(&field, json_name.as_deref()) {
+                        hidden.get_or_insert_with(|| {
+                            format!("uses the type `{type_name}`, whose field `{field}` {why}")
+                        });
+                        continue;
+                    }
+                    match nested_go_to_ts(field_type, &HashMap::new()) {
                         Ok(t) => {
                             let key = json_name.clone().filter(|j| !j.is_empty()).unwrap_or(field);
                             fields.push(format!("{key}: {t}"));
@@ -360,31 +424,79 @@ fn structs(root: Node, source: &str) -> HashMap<String, String> {
                     }
                 }
             }
-            if ok {
-                out.insert(
-                    text(name, source).to_string(),
-                    format!("{{ {} }}", fields.join("; ")),
-                );
+            if let Some(reason) = hidden {
+                out.insert(type_name, Err(reason));
+            } else if ok {
+                out.insert(type_name, Ok(format!("{{ {} }}", fields.join("; "))));
             }
         }
     }
     out
 }
 
+fn type_aliases(root: Node<'_>, source: &str) -> Vec<super::TypeAlias> {
+    named_children(root)
+        .into_iter()
+        .filter(|node| node.kind() == "type_declaration")
+        .flat_map(named_children)
+        .filter(|node| node.kind() == "type_alias")
+        .filter_map(|node| {
+            Some(super::TypeAlias {
+                name: text(node.child_by_field_name("name")?, source).to_string(),
+                target: text(node.child_by_field_name("type")?, source).to_string(),
+                generic: node.child_by_field_name("type_parameters").is_some(),
+            })
+        })
+        .collect()
+}
+
 /// A Go type in the TS-like dialect, or why the bridge cannot carry it.
-pub fn go_to_ts(t: &str, structs: &HashMap<String, String>) -> Result<String, String> {
+///
+/// A fixed-size array `[N]T` is a list (`T[]`) when it is the whole parameter or result: the
+/// native type keeps `N`, and the generated Go decodes only a list of exactly `N` items into it.
+/// Inside a slice, a map, another array or a struct field no such check runs, and encoding/json
+/// would pad or cut the list, so there it is refused.
+pub fn go_to_ts(t: &str, structs: &Structs) -> Result<String, String> {
+    match crate::codegen_go::fixed_array(t) {
+        // encoding/json writes each `[]byte` as a base64 string, at any depth, not as the list of
+        // numbers the dialect's `int[][]` stands for.
+        Some((_, item)) if holds_byte_slice(item) => Err(format!(
+            "`{}`: a fixed-size array of byte slices crosses as base64",
+            t.trim()
+        )),
+        Some((_, item)) => nested_go_to_ts(item, structs).map(|i| list_of(&i)),
+        None => nested_go_to_ts(t, structs),
+    }
+}
+
+/// Whether `t` is a slice of bytes, or slices of them at any depth (`[]byte`, `[][]uint8`).
+fn holds_byte_slice(t: &str) -> bool {
+    let mut t = t.trim();
+    let mut slices = 0;
+    while let Some(rest) = t.strip_prefix("[]") {
+        t = rest.trim();
+        slices += 1;
+    }
+    slices > 0 && matches!(t, "byte" | "uint8")
+}
+
+/// `T[]`, with parentheses around a union or a spaced type.
+fn list_of(item: &str) -> String {
+    if item.contains(' ') || item.contains('|') {
+        format!("({item})[]")
+    } else {
+        format!("{item}[]")
+    }
+}
+
+/// [`go_to_ts`] for a type inside another one, where a fixed-size array is refused.
+fn nested_go_to_ts(t: &str, structs: &Structs) -> Result<String, String> {
     let t = t.trim();
     if let Some(b) = builtin(t) {
         return Ok(b.to_string());
     }
     if let Some(inner) = t.strip_prefix("[]") {
-        return go_to_ts(inner, structs).map(|i| {
-            if i.contains(' ') || i.contains('|') {
-                format!("({i})[]")
-            } else {
-                format!("{i}[]")
-            }
-        });
+        return nested_go_to_ts(inner, structs).map(|i| list_of(&i));
     }
     if let Some(rest) = t.strip_prefix("map[") {
         let mut depth = 1;
@@ -401,7 +513,7 @@ pub fn go_to_ts(t: &str, structs: &HashMap<String, String>) -> Result<String, St
             if key.trim() != "string" {
                 return Err(format!("`{t}`: JSON object keys are strings"));
             }
-            return go_to_ts(value, structs).map(|v| format!("Record<string, {v}>"));
+            return nested_go_to_ts(value, structs).map(|v| format!("Record<string, {v}>"));
         }
     }
     if t.starts_with('*') {
@@ -417,10 +529,17 @@ pub fn go_to_ts(t: &str, structs: &HashMap<String, String>) -> Result<String, St
         return Err(format!("`{t}`: values of any type"));
     }
     if t.starts_with('[') {
-        return Err(format!("`{t}`: fixed-size array"));
+        return Err(format!(
+            "`{t}`: fixed-size array inside another type (only a whole parameter or result can be one)"
+        ));
     }
     if t == "error" {
         return Err("takes an `error` value".into());
+    }
+    if matches!(t, "complex64" | "complex128") {
+        return Err(format!(
+            "uses the complex number type `{t}`, which JSON cannot carry"
+        ));
     }
     if t.contains('.') {
         return Err(format!("uses `{t}` from another package"));
@@ -428,7 +547,14 @@ pub fn go_to_ts(t: &str, structs: &HashMap<String, String>) -> Result<String, St
     if !t.starts_with(char::is_uppercase) {
         return Err(format!("uses the unexported type `{t}`"));
     }
-    Ok(structs.get(t).cloned().unwrap_or_else(|| "unknown".into()))
+    // A named type that is not a struct of plain fields in this file (`type Color int`, a struct
+    // in another file of the package, one with a pointer field) would be generated as arbitrary
+    // JSON, and the recording would never reach the branches that depend on its values.
+    structs.get(t).cloned().unwrap_or_else(|| {
+        Err(format!(
+            "uses the type `{t}`, which is not a struct of plain fields declared in this file"
+        ))
+    })
 }
 
 /// Exported top-level functions. Methods stay with their types: Go has no classes to bridge.
@@ -441,6 +567,7 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
     };
     let root = tree.root_node();
     let structs = structs(root, source);
+    let aliases = type_aliases(root, source);
     let mut out = Vec::new();
     for node in named_children(root) {
         if node.kind() != "function_declaration" {
@@ -459,7 +586,10 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
         }
         let mut params = Vec::new();
         if let Some(list) = node.child_by_field_name("parameters") {
-            for (i, p) in named_children(list).into_iter().enumerate() {
+            let declared = named_children(list)
+                .into_iter()
+                .filter(|p| p.kind() != "comment");
+            for (i, p) in declared.enumerate() {
                 if p.kind() == "variadic_parameter_declaration" {
                     blocker.get_or_insert_with(|| "is variadic".into());
                 }
@@ -467,10 +597,24 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
                     .child_by_field_name("type")
                     .map_or("", |t| text(t, source))
                     .to_string();
-                let ts_type = go_to_ts(&go_type, &structs).unwrap_or_else(|reason| {
-                    blocker.get_or_insert(reason);
-                    "unknown".into()
-                });
+                let resolved = super::resolve_type_aliases(&go_type, &aliases);
+                let native_type = resolved
+                    .as_ref()
+                    .map_or_else(|_| go_type.clone(), |resolved| resolved.text.clone());
+                let ts_type = match resolved {
+                    Ok(resolved) => go_to_ts(&resolved.text, &structs).unwrap_or_else(|reason| {
+                        blocker.get_or_insert_with(|| {
+                            super::alias_mapping_reason(&resolved, reason, |target| {
+                                go_to_ts(target, &structs).err()
+                            })
+                        });
+                        "unknown".into()
+                    }),
+                    Err(reason) => {
+                        blocker.get_or_insert(reason);
+                        "unknown".into()
+                    }
+                };
                 let mut cursor = p.walk();
                 let mut names: Vec<String> = p
                     .children_by_field_name("name", &mut cursor)
@@ -488,7 +632,7 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
                     params.push(Param {
                         name: n,
                         ts_type: ts_type.clone(),
-                        native_type: Some(go_type.clone()),
+                        native_type: Some(native_type.clone()),
                         ..Default::default()
                     });
                 }
@@ -498,7 +642,10 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
         let mut results: Vec<String> = Vec::new();
         if let Some(r) = node.child_by_field_name("result") {
             if r.kind() == "parameter_list" {
-                for p in named_children(r) {
+                for p in named_children(r)
+                    .into_iter()
+                    .filter(|p| p.kind() != "comment")
+                {
                     let t = p
                         .child_by_field_name("type")
                         .map_or("", |t| text(t, source))
@@ -511,13 +658,32 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
                 results.push(text(r, source).to_string());
             }
         }
-        let fallible = results.last().is_some_and(|r| r == "error");
+        let fallible = results.last().is_some_and(|r| {
+            super::resolve_type_aliases(r, &aliases)
+                .is_ok_and(|resolved| resolved.text.trim() == "error")
+        });
         if fallible {
             results.pop();
         }
         let mut dialect = Vec::new();
+        let mut native_results = Vec::new();
         for r in &results {
-            match go_to_ts(r, &structs) {
+            let resolved = super::resolve_type_aliases(r, &aliases);
+            native_results.push(
+                resolved
+                    .as_ref()
+                    .map_or_else(|_| r.clone(), |resolved| resolved.text.clone()),
+            );
+            match resolved
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|resolved| {
+                    go_to_ts(&resolved.text, &structs).map_err(|reason| {
+                        super::alias_mapping_reason(resolved, reason, |target| {
+                            go_to_ts(target, &structs).err()
+                        })
+                    })
+                }) {
                 Ok(t) => dialect.push(t),
                 Err(reason) => {
                     blocker.get_or_insert(reason);
@@ -534,7 +700,15 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
             || text(node, source),
             |b| source[node.start_byte()..b.start_byte()].trim(),
         );
+        if blocker.is_none() {
+            let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+            blocker = super::effects::function_reason(super::Lang::Go, &names, text(node, source));
+        }
+        let (mutates, prints) =
+            crate::ts::exports::observed_effects(super::Lang::Go, &params, text(node, source));
         out.push(ExportedFn {
+            mutates,
+            prints,
             name,
             file: path.to_string(),
             line: syntax::line(node),
@@ -542,7 +716,7 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
             returns,
             native_return: Some(format!(
                 "({}{})",
-                results.join(", "),
+                native_results.join(", "),
                 if fallible {
                     if results.is_empty() {
                         "error"
@@ -563,16 +737,92 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
 
 /// The package clause of a Go file.
 pub fn package_name(source: &str) -> Option<String> {
-    source.lines().find_map(|l| {
-        l.trim()
-            .strip_prefix("package ")
-            .map(|p| p.split_whitespace().next().unwrap_or("").to_string())
-    })
+    let source = super::without_bom(source);
+    let tree = syntax::parse(&language(), source)?;
+    named_children(tree.root_node())
+        .into_iter()
+        .find(|n| n.kind() == "package_clause")
+        .and_then(|n| {
+            named_children(n)
+                .into_iter()
+                .find(|c| c.kind() == "package_identifier")
+        })
+        .map(|n| text(n, source).to_string())
+        .filter(|name| !name.is_empty())
+}
+
+/// Exported aliases used directly by the named functions' signatures, before alias expansion.
+pub fn used_exported_aliases(sources: &[String], functions: &[String]) -> Vec<String> {
+    let mut used = Vec::new();
+    for source in sources {
+        let Some(tree) = syntax::parse(&language(), source) else {
+            continue;
+        };
+        let root = tree.root_node();
+        let aliases: Vec<String> = type_aliases(root, source)
+            .into_iter()
+            .map(|alias| alias.name)
+            .filter(|name| name.starts_with(char::is_uppercase))
+            .collect();
+        for function in named_children(root)
+            .into_iter()
+            .filter(|node| node.kind() == "function_declaration")
+        {
+            let Some(name) = function.child_by_field_name("name") else {
+                continue;
+            };
+            if !functions.iter().any(|wanted| wanted == text(name, source)) {
+                continue;
+            }
+            for field in ["parameters", "result"] {
+                let Some(signature) = function.child_by_field_name(field) else {
+                    continue;
+                };
+                syntax::walk(signature, |node| {
+                    if node.kind() != "type_identifier" {
+                        return;
+                    }
+                    let name = text(node, source);
+                    if aliases.iter().any(|alias| alias == name)
+                        && !used.iter().any(|alias| alias == name)
+                    {
+                        used.push(name.to_string());
+                    }
+                });
+            }
+        }
+    }
+    used.sort();
+    used
 }
 
 /// The `type` declarations named `names`, as written, from the given sources.
 pub fn type_decls(sources: &[String], names: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
+    fn dependencies(root: Node<'_>, source: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        syntax::walk(root, |node| {
+            if node.kind() != "type_identifier" {
+                return;
+            }
+            let mut parent = node.parent();
+            while let Some(ancestor) = parent {
+                if ancestor.kind() == "qualified_type" {
+                    return;
+                }
+                if ancestor.id() == root.id() {
+                    break;
+                }
+                parent = ancestor.parent();
+            }
+            let name = text(node, source).to_string();
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        });
+        out
+    }
+
+    let mut declarations = Vec::new();
     for source in sources {
         let Some(tree) = syntax::parse(&language(), source) else {
             continue;
@@ -583,22 +833,52 @@ pub fn type_decls(sources: &[String], names: &[String]) -> Vec<String> {
         {
             for spec in named_children(decl)
                 .into_iter()
-                .filter(|n| n.kind() == "type_spec")
+                .filter(|n| matches!(n.kind(), "type_spec" | "type_alias"))
             {
-                if spec
-                    .child_by_field_name("name")
-                    .is_some_and(|n| names.iter().any(|w| w == text(n, source)))
-                {
-                    out.push(format!("type {}", text(spec, source)));
-                }
+                let Some(name) = spec.child_by_field_name("name") else {
+                    continue;
+                };
+                let dependencies = spec
+                    .child_by_field_name("type")
+                    .map_or_else(Vec::new, |node| dependencies(node, source));
+                declarations.push((
+                    text(name, source).to_string(),
+                    dependencies,
+                    format!("type {}", text(spec, source)),
+                ));
             }
         }
     }
-    out
+    let mut needed = names.to_vec();
+    loop {
+        let before = needed.len();
+        for (name, dependencies, _) in &declarations {
+            if !needed.contains(name) {
+                continue;
+            }
+            for word in dependencies {
+                if declarations
+                    .iter()
+                    .any(|(candidate, _, _)| candidate == word)
+                    && !needed.iter().any(|candidate| candidate == word)
+                {
+                    needed.push(word.to_string());
+                }
+            }
+        }
+        if needed.len() == before {
+            break;
+        }
+    }
+    declarations
+        .into_iter()
+        .filter(|(name, _, _)| needed.contains(name))
+        .map(|(_, _, declaration)| declaration)
+        .collect()
 }
 
 /// The exported fields of struct type `name`: (field, Go type, JSON key). `None` when the type
-/// is not a plain struct (embedded fields, or not found).
+/// is not a plain struct (embedded fields, a field JSON cannot carry, or not found).
 pub fn struct_fields(sources: &[String], name: &str) -> Option<Vec<(String, String, String)>> {
     for source in sources {
         let Some(tree) = syntax::parse(&language(), source) else {
@@ -641,7 +921,11 @@ pub fn struct_fields(sources: &[String], name: &str) -> Option<Vec<(String, Stri
                         ok = false;
                     }
                     for field in names {
-                        if !field.starts_with(char::is_uppercase) || json.as_deref() == Some("-") {
+                        if field == "_" {
+                            continue;
+                        }
+                        if hidden_field(&field, json.as_deref()).is_some() {
+                            ok = false;
                             continue;
                         }
                         let key = json
@@ -658,9 +942,388 @@ pub fn struct_fields(sources: &[String], name: &str) -> Option<Vec<(String, Stri
     None
 }
 
+/// An exported package-level sentinel error variable (`var ErrNotFound = errors.New("not found")`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentinelError {
+    pub name: String,
+    /// The static error text when initialized with a string literal (`errors.New("...")` or
+    /// format-free `fmt.Errorf("...")`), `None` when the text is computed at run time.
+    pub message: Option<String>,
+    /// Another exported sentinel in the same package that this variable aliases
+    /// (`var ErrAlias = ErrBase` or `var ErrAlias error = ErrBase`).
+    pub alias_of: Option<String>,
+}
+
+/// Exported sentinel error variables declared in the unit's Go source files.
+pub fn sentinel_errors(sources: &[String]) -> Vec<SentinelError> {
+    let mut out: Vec<SentinelError> = Vec::new();
+    let mut pending_aliases: Vec<(String, String)> = Vec::new();
+    for source in sources {
+        let Some(tree) = syntax::parse(&language(), source) else {
+            continue;
+        };
+        let root = tree.root_node();
+        let imports = go_import_bindings(root, source);
+        for node in named_children(root) {
+            if node.kind() != "var_declaration" {
+                continue;
+            }
+            for child in named_children(node) {
+                if child.kind() == "var_spec" {
+                    collect_var_spec(child, source, &imports, &mut out, &mut pending_aliases);
+                } else if child.kind() == "var_spec_list" {
+                    for spec in named_children(child) {
+                        if spec.kind() == "var_spec" {
+                            collect_var_spec(
+                                spec,
+                                source,
+                                &imports,
+                                &mut out,
+                                &mut pending_aliases,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Resolve aliases whose target was declared later or in another file of the package.
+    for (name, target) in pending_aliases {
+        if out.iter().any(|s| s.name == name) {
+            continue;
+        }
+        if let Some(base) = out.iter().find(|s| s.name == target).cloned() {
+            out.push(SentinelError {
+                name,
+                message: base.message,
+                alias_of: Some(target),
+            });
+        }
+    }
+    out
+}
+
+/// Maps local import identifiers (`errors`, `stderrors`, `fmt`, ...) to their import paths.
+fn go_import_bindings(root: Node, source: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for node in named_children(root) {
+        if node.kind() != "import_declaration" {
+            continue;
+        }
+        for child in named_children(node) {
+            if child.kind() == "import_spec" {
+                record_import_spec(child, source, &mut out);
+            } else if child.kind() == "import_spec_list" {
+                for spec in named_children(child) {
+                    if spec.kind() == "import_spec" {
+                        record_import_spec(spec, source, &mut out);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn record_import_spec(spec: Node, source: &str, out: &mut HashMap<String, String>) {
+    let Some(path_node) = spec.child_by_field_name("path") else {
+        return;
+    };
+    let path = text(path_node, source).trim_matches(|c| c == '"' || c == '`');
+    let local = spec
+        .child_by_field_name("name")
+        .map(|n| text(n, source).trim().to_string())
+        .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path).to_string());
+    if local != "_" && local != "." && !local.is_empty() {
+        out.insert(local, path.to_string());
+    }
+}
+
+fn collect_var_spec(
+    spec: Node,
+    source: &str,
+    imports: &HashMap<String, String>,
+    out: &mut Vec<SentinelError>,
+    pending_aliases: &mut Vec<(String, String)>,
+) {
+    let mut cursor = spec.walk();
+    let names: Vec<&str> = spec
+        .children_by_field_name("name", &mut cursor)
+        .map(|n| text(n, source))
+        .collect();
+    let explicit_error = spec
+        .child_by_field_name("type")
+        .is_some_and(|t| text(t, source).trim() == "error");
+    let values: Vec<Node> = spec
+        .child_by_field_name("value")
+        .map(named_children)
+        .unwrap_or_default();
+    let multi_result = explicit_error && values.len() == 1 && names.len() > 1;
+    for (i, name) in names.into_iter().enumerate() {
+        if !name.starts_with(char::is_uppercase) || out.iter().any(|s| s.name == name) {
+            continue;
+        }
+        if multi_result {
+            out.push(SentinelError {
+                name: name.to_string(),
+                message: None,
+                alias_of: None,
+            });
+            continue;
+        }
+        let Some(&expr) = values.get(i) else {
+            continue;
+        };
+        if expr.kind() == "identifier" {
+            let target = text(expr, source).trim();
+            if target.starts_with(char::is_uppercase) && target != name {
+                if let Some(base) = out.iter().find(|s| s.name == target).cloned() {
+                    out.push(SentinelError {
+                        name: name.to_string(),
+                        message: base.message,
+                        alias_of: Some(target.to_string()),
+                    });
+                } else {
+                    pending_aliases.push((name.to_string(), target.to_string()));
+                }
+                continue;
+            }
+        }
+        if let Some(message) = error_initializer(expr, source, imports, explicit_error) {
+            out.push(SentinelError {
+                name: name.to_string(),
+                message,
+                alias_of: None,
+            });
+        }
+    }
+}
+
+/// Returns `Some(static_message)` when `expr` constructs a sentinel error (`errors.New(...)`,
+/// `fmt.Errorf(...)`, or an explicitly typed `var Err... error = ...`).
+fn error_initializer(
+    expr: Node,
+    source: &str,
+    imports: &HashMap<String, String>,
+    explicit_error: bool,
+) -> Option<Option<String>> {
+    if expr.kind() == "call_expression" {
+        let func = expr
+            .child_by_field_name("function")
+            .map(|n| text(n, source).trim())
+            .unwrap_or_default();
+        let args: Vec<Node> = expr
+            .child_by_field_name("arguments")
+            .map(named_children)
+            .unwrap_or_default();
+        if let Some((pkg_alias, fn_name)) = func.split_once('.') {
+            let pkg_path = imports
+                .get(pkg_alias.trim())
+                .map(String::as_str)
+                .unwrap_or(pkg_alias.trim());
+            if pkg_path == "errors" && fn_name.trim() == "New" {
+                let msg = args.first().and_then(|a| unquote_go_string(*a, source));
+                return Some(msg);
+            }
+            if pkg_path == "fmt" && fn_name.trim() == "Errorf" {
+                let msg = (args.len() == 1)
+                    .then(|| unquote_go_string(args[0], source))
+                    .flatten()
+                    .filter(|s| !s.contains('%'));
+                return Some(msg);
+            }
+        }
+    }
+    if explicit_error {
+        return Some(None);
+    }
+    None
+}
+
+fn unquote_go_string(node: Node, source: &str) -> Option<String> {
+    let raw = text(node, source);
+    match node.kind() {
+        "raw_string_literal" => raw
+            .strip_prefix('`')
+            .and_then(|s| s.strip_suffix('`'))
+            .map(|s| s.replace('\r', "")),
+        "interpreted_string_literal" => {
+            let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+            let mut out = String::with_capacity(inner.len());
+            let mut chars = inner.chars();
+            while let Some(c) = chars.next() {
+                if c != '\\' {
+                    out.push(c);
+                    continue;
+                }
+                match chars.next()? {
+                    '\\' => out.push('\\'),
+                    '"' => out.push('"'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    _ => return None,
+                }
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_file_aliases_resolve_but_defined_types_do_not() {
+        let source = "package rows\n\n\
+                      type Row = []int\n\
+                      type row = []int\n\
+                      type Rows = []Row\n\
+                      type ID = uint64\n\
+                      type Vec4 = [4]float64\n\
+                      type Bad = chan int\n\
+                      type A = B\n\
+                      type B = A\n\
+                      type L[T any] = []T\n\
+                      type Defined []int\n\n\
+                      func RowSum(row Row) int { return 0 }\n\
+                      func UnexportedAlias(value row) int { return 0 }\n\
+                      func Nested(rows Rows, byKey map[string]Row) int { return 0 }\n\
+                      func Identity(value ID) ID { return value }\n\
+                      func Sum(value Vec4) float64 { return 0 }\n\
+                      func Refused(value Bad) int { return 0 }\n\
+                      func Cyclic(value A) int { return 0 }\n\
+                      func Generic(value L[int]) int { return 0 }\n\
+                      func DefinedValue(value Defined) int { return 0 }\n";
+        let out = exports("rows.go", source);
+        let find = |name: &str| out.iter().find(|f| f.name == name).unwrap();
+        assert_eq!(find("RowSum").params[0].ts_type, "int[]");
+        assert_eq!(
+            find("UnexportedAlias").params[0].native_type.as_deref(),
+            Some("[]int")
+        );
+        assert_eq!(find("UnexportedAlias").blocker, None);
+        assert_eq!(find("Nested").params[0].ts_type, "int[][]");
+        assert_eq!(find("Nested").params[1].ts_type, "Record<string, int[]>");
+        assert_eq!(
+            find("Identity").params[0].native_type.as_deref(),
+            Some("uint64")
+        );
+        assert_eq!(find("Identity").native_return.as_deref(), Some("(uint64)"));
+        assert_eq!(
+            find("Sum").params[0].native_type.as_deref(),
+            Some("[4]float64")
+        );
+        for name in ["RowSum", "UnexportedAlias", "Nested", "Identity", "Sum"] {
+            assert_eq!(find(name).blocker, None, "{name}: {out:?}");
+        }
+        assert_eq!(
+            find("Refused").blocker.as_deref(),
+            Some("type alias `Bad` resolves to `chan int`: takes or returns a channel")
+        );
+        assert_eq!(
+            find("Cyclic").blocker.as_deref(),
+            Some("type alias cycle: A -> B -> A")
+        );
+        assert_eq!(
+            find("Generic").blocker.as_deref(),
+            Some("generic type alias `L` is not supported")
+        );
+        let defined = find("DefinedValue").blocker.as_deref().unwrap_or_default();
+        assert!(
+            defined.contains("not a struct of plain fields"),
+            "{defined}"
+        );
+    }
+
+    #[test]
+    fn a_trailing_error_alias_is_the_error_channel() {
+        let source = "package rows\n\n\
+                      type Err = error\n\n\
+                      func Value() (int, Err) { return 1, nil }\n";
+        let out = exports("rows.go", source);
+        let value = out.iter().find(|f| f.name == "Value").unwrap();
+        assert_eq!(value.blocker, None, "{value:?}");
+        assert_eq!(value.returns, "int");
+        assert_eq!(value.native_return.as_deref(), Some("(int, error)"));
+    }
+
+    #[test]
+    fn type_declaration_dependencies_are_type_identifiers_only() {
+        let sources = vec![
+            "package rows\n\
+             type Dependency = []int\n\
+             type Config struct{}\n\
+             type Row struct{}\n\
+             type Wanted struct { Config string `json:\"Config\"`; Value Dependency; Remote other.Row }\n"
+                .to_string(),
+        ];
+        let declarations = type_decls(&sources, &["Wanted".into()]);
+        assert!(
+            declarations
+                .iter()
+                .any(|decl| decl.starts_with("type Wanted "))
+        );
+        assert!(
+            declarations
+                .iter()
+                .any(|decl| decl == "type Dependency = []int")
+        );
+        assert!(
+            !declarations
+                .iter()
+                .any(|decl| decl.starts_with("type Config "))
+        );
+        assert!(
+            !declarations
+                .iter()
+                .any(|decl| decl.starts_with("type Row "))
+        );
+    }
+
+    #[test]
+    fn range_is_unordered_only_over_a_map() {
+        let unordered = |src: &str| scan(src).risks.contains_key(&Risk::UnorderedIteration);
+        let bitmap = "package bits\n\n// CountSet counts the set bits in a bitmap.\nfunc CountSet(bitmap []uint8) int {\n\tn := 0\n\tfor _, b := range bitmap {\n\t\tfor b != 0 {\n\t\t\tn += int(b & 1)\n\t\t\tb >>= 1\n\t\t}\n\t}\n\treturn n\n}\n";
+        assert!(!unordered(bitmap), "range over a []uint8 named bitmap");
+        for slice in ["roadmap", "sitemap", "mapping", "heatmaps"] {
+            let src = format!(
+                "package x\nfunc F({slice} []string) int {{\n\tn := 0\n\tfor range {slice} {{\n\t\tn++\n\t}}\n\treturn n\n}}\n"
+            );
+            assert!(!unordered(&src), "range over a slice named {slice}");
+        }
+        for map in [
+            "package x\nfunc F() int {\n\tcounts := map[string]int{}\n\tn := 0\n\tfor k, v := range counts {\n\t\tn += len(k) + v\n\t}\n\treturn n\n}\n",
+            "package x\nfunc F() int {\n\tn := 0\n\tfor k := range map[string]int{\"a\": 1} {\n\t\tn += len(k)\n\t}\n\treturn n\n}\n",
+            "package x\nfunc F() int {\n\tn := 0\n\tfor k := range (map[string]int{\"a\": 1}) {\n\t\tn += len(k)\n\t}\n\treturn n\n}\n",
+            "package x\nimport \"maps\"\nfunc F(m map[string]int) int {\n\tn := 0\n\tfor k := range maps.Keys(m) {\n\t\tn += len(k)\n\t}\n\treturn n\n}\n",
+        ] {
+            assert!(unordered(map), "{map}");
+        }
+    }
+
+    #[test]
+    fn comments_inside_parameter_and_result_lists_are_not_parameters() {
+        let src = "package calc\n\nfunc Clamp(\n\tv int, // value to clamp\n\tlo, hi int, /* inclusive bounds */\n) int { return min(max(v, lo), hi) }\n\n\
+                   func DivMod(a, b int) (q int /* quotient */, r int) { return a / b, a % b }\n";
+        let fns = exports("calc/calc.go", src);
+        assert_eq!(fns.len(), 2, "{fns:?}");
+        let clamp = &fns[0];
+        assert!(clamp.blocker.is_none(), "{:?}", clamp.blocker);
+        let params: Vec<(&str, &str)> = clamp
+            .params
+            .iter()
+            .map(|p| (p.name.as_str(), p.ts_type.as_str()))
+            .collect();
+        assert_eq!(params, [("v", "int"), ("lo", "int"), ("hi", "int")]);
+        let divmod = &fns[1];
+        assert!(divmod.blocker.is_none(), "{:?}", divmod.blocker);
+        assert_eq!(divmod.params.len(), 2);
+        assert_eq!(divmod.native_return.as_deref(), Some("(int, int)"));
+        assert_eq!(divmod.returns, "[int, int]");
+    }
 
     #[test]
     fn maps_types() {
@@ -672,10 +1335,66 @@ mod tests {
         );
         assert!(go_to_ts("*Point", &none).is_err());
         assert!(go_to_ts("map[int]string", &none).is_err());
+        for (ty, name) in [("complex128", "complex128"), ("[]complex64", "complex64")] {
+            let reason = go_to_ts(ty, &none).unwrap_err();
+            assert!(
+                reason.contains("complex")
+                    && reason.contains(name)
+                    && !reason.contains("unexported"),
+                "{ty}: {reason}"
+            );
+        }
     }
 
     #[test]
-    fn hidden_nested_struct_does_not_add_phantom_fields() {
+    fn a_fixed_size_array_is_a_list_only_as_a_whole_parameter_or_result() {
+        let none = HashMap::new();
+        assert_eq!(go_to_ts("[4]int", &none).unwrap(), "int[]");
+        assert_eq!(go_to_ts("[32]byte", &none).unwrap(), "int[]");
+        assert_eq!(go_to_ts(" [2]string ", &none).unwrap(), "string[]");
+        assert_eq!(go_to_ts("[3][]float64", &none).unwrap(), "number[][]");
+        // Nested, encoding/json would pad or cut it where no length check runs.
+        for nested in ["[][4]int", "[2][3]int", "map[string][4]int"] {
+            let reason = go_to_ts(nested, &none).unwrap_err();
+            assert!(
+                reason.contains("fixed-size array inside another type"),
+                "{nested}: {reason}"
+            );
+        }
+        // The length has to be a number: a named constant is not read.
+        assert!(go_to_ts("[N]int", &none).is_err());
+        // encoding/json writes each `[]byte` item as base64, not as a list of numbers.
+        for bytes in [
+            "[1][]byte",
+            "[2][]uint8",
+            "[2][] byte",
+            "[1][][]byte",
+            "[1][][][]uint8",
+        ] {
+            let reason = go_to_ts(bytes, &none).unwrap_err();
+            assert!(
+                reason.contains("byte slices crosses as base64"),
+                "{bytes}: {reason}"
+            );
+        }
+        assert_eq!(go_to_ts("[2][]int", &none).unwrap(), "int[][]");
+        assert_eq!(go_to_ts("[2][][]int", &none).unwrap(), "int[][][]");
+        // A plain `[N]byte` is not a byte slice: its items cross as numbers.
+        assert_eq!(go_to_ts("[2]byte", &none).unwrap(), "int[]");
+    }
+
+    #[test]
+    fn a_struct_with_a_fixed_size_array_field_is_not_a_plain_struct() {
+        let source =
+            "package p\n\ntype Plain struct {\n\tA int\n}\n\ntype Holder struct {\n\tA [4]int\n}\n";
+        let tree = syntax::parse(&language(), source).unwrap();
+        let shapes = structs(tree.root_node(), source);
+        assert_eq!(shapes.get("Plain"), Some(&Ok("{ A: int }".to_string())));
+        assert!(!shapes.contains_key("Holder"), "{shapes:?}");
+    }
+
+    #[test]
+    fn a_struct_with_a_hidden_nested_struct_field_stays_in_go() {
         let source = String::from(
             r#"package x
 type Point struct {
@@ -685,17 +1404,94 @@ type Point struct {
 func Echo(p Point) Point { return p }"#,
         );
         let exports = exports("x.go", &source);
-        assert_eq!(exports[0].params[0].ts_type, "{ x: int }");
-        assert_eq!(exports[0].returns, "{ x: int }");
+        let reason = exports[0].blocker.as_deref().unwrap();
+        assert!(
+            reason.contains("`Point`") && reason.contains("`hidden`"),
+            "{reason}"
+        );
+        assert!(struct_fields(&[source], "Point").is_none());
+    }
+
+    #[test]
+    fn a_struct_with_an_unexported_field_stays_in_go_and_names_the_field() {
+        let source = String::from(
+            r#"package order
+type Order struct {
+    Qty      int
+    Price    int
+    discount int
+}
+func New(qty, price, discount int) Order { return Order{Qty: qty, Price: price, discount: discount} }
+func Total(o Order) int { return o.Qty*o.Price - o.discount }
+func Qty(q int) int { return q }"#,
+        );
+        let exports = exports("order.go", &source);
+        for name in ["New", "Total"] {
+            let f = exports.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(
+                f.blocker.as_deref(),
+                Some(
+                    "uses the type `Order`, whose field `discount` is unexported, which JSON cannot carry"
+                ),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            exports.iter().find(|f| f.name == "Qty").unwrap().blocker,
+            None
+        );
+        assert!(struct_fields(&[source], "Order").is_none());
+    }
+
+    #[test]
+    fn a_struct_with_a_json_dash_field_stays_in_go_and_names_the_field() {
+        let source = String::from(
+            r#"package order
+type Order struct {
+    Qty  int
+    Note string `json:"-"`
+}
+func Total(o Order) int { return o.Qty + len(o.Note) }"#,
+        );
+        let exports = exports("order.go", &source);
+        assert_eq!(
+            exports[0].blocker.as_deref(),
+            Some("uses the type `Order`, whose field `Note` is tagged `json:\"-\"`")
+        );
+        assert!(struct_fields(&[source], "Order").is_none());
+    }
+
+    #[test]
+    fn a_struct_of_exported_tagged_fields_and_blank_padding_is_still_bridged() {
+        let source = String::from(
+            r#"package x
+type Point struct {
+    X int     `json:"x,omitempty"`
+    Y float64 `json:"y"`
+    Name string
+    _ int
+}
+func Echo(p Point) Point { return p }"#,
+        );
+        let exports = exports("x.go", &source);
+        assert_eq!(exports[0].blocker, None);
+        assert_eq!(
+            exports[0].params[0].ts_type,
+            "{ x: int; y: number; Name: string }"
+        );
         assert_eq!(
             struct_fields(&[source], "Point").unwrap(),
-            [("X".into(), "int".into(), "x".into())]
+            [
+                ("X".into(), "int".into(), "x".into()),
+                ("Y".into(), "float64".into(), "y".into()),
+                ("Name".into(), "string".into(), "Name".into()),
+            ]
         );
     }
 
     #[test]
     fn finds_exports() {
-        let src = "package x\n\ntype Point struct {\n\tX int `json:\"x\"`\n\tY float64\n\tz int\n}\n\n\
+        let src = "package x\n\ntype Point struct {\n\tX int `json:\"x\"`\n\tY float64\n}\n\n\
                    func Add(a, b int) int { return a + b }\n\
                    func Div(a float64, b float64) (float64, error) { return a / b, nil }\n\
                    func Many(xs ...string) []string { return xs }\n\
@@ -715,6 +1511,135 @@ func Echo(p Point) Point { return p }"#,
         assert_eq!(
             fns[4].prototype.as_deref(),
             Some("func Move(p Point) Point")
+        );
+    }
+
+    #[test]
+    fn collects_exported_sentinel_errors() {
+        let src = String::from(
+            "package store\n\n\
+             import (\n\
+             \tstderrors \"errors\"\n\
+             \t\"fmt\"\n\
+             )\n\n\
+             var ErrNotFound = stderrors.New(\"not found\")\n\
+             var ErrAlias error = ErrNotFound\n\n\
+             var (\n\
+             \tErrEmpty   = fmt.Errorf(\"\")\n\
+             \tErrRaw     = stderrors.New(`line1\r\nline2`)\n\
+             \tErrDynamic = fmt.Errorf(\"bad %d\", 1)\n\
+             \tErrTyped error = customErr()\n\
+             \tErrM1, ErrM2 error = makeErrors()\n\
+             \tErrA, ErrB = stderrors.New(\"a\"), stderrors.New(\"b\")\n\
+             \terrPrivate = stderrors.New(\"private\")\n\
+             \tMaxItems   = 100\n\
+             )\n",
+        );
+        assert_eq!(
+            sentinel_errors(&[src]),
+            vec![
+                SentinelError {
+                    name: "ErrNotFound".into(),
+                    message: Some("not found".into()),
+                    alias_of: None,
+                },
+                SentinelError {
+                    name: "ErrAlias".into(),
+                    message: Some("not found".into()),
+                    alias_of: Some("ErrNotFound".into()),
+                },
+                SentinelError {
+                    name: "ErrEmpty".into(),
+                    message: Some(String::new()),
+                    alias_of: None,
+                },
+                SentinelError {
+                    name: "ErrRaw".into(),
+                    message: Some("line1\nline2".into()),
+                    alias_of: None,
+                },
+                SentinelError {
+                    name: "ErrDynamic".into(),
+                    message: None,
+                    alias_of: None,
+                },
+                SentinelError {
+                    name: "ErrTyped".into(),
+                    message: None,
+                    alias_of: None,
+                },
+                SentinelError {
+                    name: "ErrM1".into(),
+                    message: None,
+                    alias_of: None,
+                },
+                SentinelError {
+                    name: "ErrM2".into(),
+                    message: None,
+                    alias_of: None,
+                },
+                SentinelError {
+                    name: "ErrA".into(),
+                    message: Some("a".into()),
+                    alias_of: None,
+                },
+                SentinelError {
+                    name: "ErrB".into(),
+                    message: Some("b".into()),
+                    alias_of: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn unquotes_errors_new_literals() {
+        fn unquote(arg: &str) -> Option<String> {
+            let source = format!("package x\n\nvar ErrX = errors.New({arg})\n");
+            let tree = syntax::parse(&language(), &source).unwrap();
+            let mut literal = None;
+            syntax::walk(tree.root_node(), |node| {
+                if literal.is_none() && node.kind().ends_with("string_literal") {
+                    literal = Some(node);
+                }
+            });
+            unquote_go_string(literal.expect("no string literal"), &source)
+        }
+
+        assert_eq!(unquote("`raw\r\n\\n`").as_deref(), Some("raw\n\\n"));
+        assert_eq!(unquote(r#""plain""#).as_deref(), Some("plain"));
+        assert_eq!(
+            unquote(r#""a\\b \"q\" n\n r\r t\t""#).as_deref(),
+            Some("a\\b \"q\" n\n r\r t\t")
+        );
+        assert_eq!(unquote(r#""caf\u00e9""#), None);
+        assert_eq!(unquote(r#""\x41""#), None);
+        assert_eq!(unquote(r#""\101""#), None);
+    }
+
+    #[test]
+    fn package_name_ignores_comments_and_handles_tabs_and_bom() {
+        assert_eq!(
+            package_name("/*\npackage docs explains things.\n*/\npackage realpkg\n").as_deref(),
+            Some("realpkg")
+        );
+        assert_eq!(
+            package_name("// package comment\n\u{feff}package /* note */ actual\n").as_deref(),
+            Some("actual")
+        );
+        assert_eq!(
+            package_name("\u{feff}package\ttabbed\n").as_deref(),
+            Some("tabbed")
+        );
+    }
+
+    #[test]
+    fn reads_go_mod_with_utf8_bom() {
+        let bom_mod = "\u{feff}module example.com/demo\n\nrequire example.com/dep v1.0.0\n";
+        assert_eq!(module_path(bom_mod).as_deref(), Some("example.com/demo"));
+        assert_eq!(
+            requirements("\u{feff}require example.com/dep v1.0.0\n"),
+            ["example.com/dep"]
         );
     }
 }

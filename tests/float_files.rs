@@ -1,7 +1,5 @@
 mod common;
 
-use std::process::Command;
-
 const WAVE: &str = r#"import math, struct, sys
 n, out = int(sys.argv[1]), sys.argv[2]
 shift = float(__import__("os").environ.get("SHIFT", "0"))
@@ -24,8 +22,7 @@ fn float_files_match_within_the_tolerance_and_report_real_differences() {
         "{\"name\": \"wave\", \"args\": [\"1000\", \"out.f32\"]}\n",
     )
     .unwrap();
-    let cli = env!("CARGO_BIN_EXE_rust-anything");
-    let recorded = Command::new(cli)
+    let recorded = common::cli()
         .args([
             "app",
             "record",
@@ -34,7 +31,8 @@ fn float_files_match_within_the_tolerance_and_report_real_differences() {
             "inputs.jsonl",
             "--no-traps",
         ])
-        .args(["--float-tolerance", "1e-4", "--float-file", "out.f32=f32le"])
+        .args(["--float-tolerance", "1e-4", "--allow-large-tolerance"])
+        .args(["--float-file", "out.f32=f32le"])
         .args(["--", python, "wave.py"])
         .current_dir(&repo)
         .output()
@@ -42,7 +40,7 @@ fn float_files_match_within_the_tolerance_and_report_real_differences() {
     assert!(recorded.status.success(), "{recorded:?}");
 
     let replay = |shift: &str| {
-        Command::new(cli)
+        common::cli()
             .args(["app", "replay", ".", "--build"])
             .arg(format!("{python} wave.py"))
             .env("SHIFT", shift)
@@ -61,4 +59,46 @@ fn float_files_match_within_the_tolerance_and_report_real_differences() {
         report.contains("values differ beyond the tolerance"),
         "{report}"
     );
+}
+
+#[test]
+fn negative_float_tolerance_after_a_space_gets_the_range_message() {
+    let dir = std::env::temp_dir().join(format!(
+        "rust-anything-negative-tolerance-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir_arg = dir.to_str().unwrap();
+    for args in [
+        vec!["diff", dir_arg, "--float-tolerance", "-0.5"],
+        vec!["record", dir_arg, "--float-tolerance", "-1"],
+        vec![
+            "record",
+            dir_arg,
+            "--float-tolerance",
+            "2",
+            "--from-tests",
+            "--",
+            "unused-test-command",
+        ],
+        vec![
+            "app",
+            "record",
+            dir_arg,
+            "--float-tolerance",
+            "-0.5",
+            "--",
+            "true",
+        ],
+    ] {
+        let out = common::cli().args(&args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("--float-tolerance must be at least 0 and below 1"),
+            "{args:?}: {stderr}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,13 +1,17 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const OUT = join(dirname(new URL(import.meta.url).pathname), '..', 'docs', 'assets', 'sponsors')
+const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'assets', 'sponsors')
 const MAINTAINER = 'erkamyaman'
 
 const COMPANIES = [{ login: 'coderabbitai', name: 'CodeRabbit', url: 'coderabbit.ai' }]
 
-const KNOWN_ORDER = ['santoshyadavdev', 'hakansoyturk', 'aliyilmazco', 'ashley-hunter', 'fatihuzuntas']
+const DOMAIN = { name: 'Atak Domain', logo: join(OUT, 'atak-domain.svg'), dark: { '#352e76': '#ffffff', '#404040': '#e6e6e6' } }
+
+const KNOWN_ORDER = ['santoshyadavdev', 'hakansoyturk', 'aliyilmazco', 'ashley-hunter', 'fatihuzuntas', 'bugrcvi', 'trycortexai', 'omerrgoren']
+const DISPLAY = { trycortexai: 'starwish.ing', omerrgoren: 'omerrgoren' }
 const rank = (login) => {
   const i = KNOWN_ORDER.indexOf(login)
   return i === -1 ? KNOWN_ORDER.length : i
@@ -20,7 +24,7 @@ function individuals() {
     const companies = new Set(COMPANIES.map((c) => c.login))
     return JSON.parse(out)
       .data.user.sponsors.nodes.filter((n) => n.login && !companies.has(n.login))
-      .map((n) => ({ login: n.login, name: n.name || n.login }))
+      .map((n) => ({ login: n.login, name: DISPLAY[n.login] || n.name || n.login }))
       .sort((a, b) => rank(a.login) - rank(b.login))
   } catch (e) {
     console.error(`gh api failed (${e.message.split('\n')[0]}), keeping the list in this script`)
@@ -30,6 +34,9 @@ function individuals() {
       { login: 'aliyilmazco', name: 'Ali Yilmaz' },
       { login: 'ashley-hunter', name: 'Ashley Hunter' },
       { login: 'fatihuzuntas', name: 'Fatih Uzuntaş' },
+      { login: 'bugrcvi', name: 'bugrcvi' },
+      { login: 'trycortexai', name: 'starwish.ing' },
+      { login: 'omerrgoren', name: 'omerrgoren' },
     ]
   }
 }
@@ -44,8 +51,8 @@ async function avatar(login, size) {
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 const THEMES = {
-  dark: { text: '#f0f6fc', muted: '#9198a1', ring: '#e0763f', line: '#3d444d' },
-  light: { text: '#1f2328', muted: '#59636e', ring: '#c4521d', line: '#d1d9e0' },
+  dark: { text: '#9198a1', muted: '#9198a1', ring: '#9198a1', line: '#3d444d' },
+  light: { text: '#1f2328', muted: '#59636e', ring: '#59636e', line: '#d1d9e0' },
 }
 
 const FONT = `font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif"`
@@ -62,6 +69,23 @@ function companySvg(c, img, t) {
   <image href="${img}" x="${cx - R}" y="${H / 2 + 14 - R}" width="${R * 2}" height="${R * 2}" clip-path="url(#c)"/>
   <text x="${cx + R + 28}" y="${H / 2 + 22}" font-size="44" font-weight="700" fill="${t.text}">${esc(c.name)}</text>
   <text x="${cx + R + 30}" y="${H / 2 + 50}" font-size="16" fill="${t.muted}">${esc(c.url)}</text>
+</svg>
+`
+}
+
+function domainSvg(d, name, t) {
+  const W = 800
+  const H = 150
+  const h = 72
+  let logo = readFileSync(d.logo, 'utf8')
+  if (name === 'dark') for (const [from, to] of Object.entries(d.dark)) logo = logo.replaceAll(from, to)
+  const [, , vw, vh] = logo.match(/viewBox="([^"]+)"/)[1].split(/\s+/).map(Number)
+  const w = (h * vw) / vh
+  logo = logo.replace(/^<svg /, `<svg x="${(W - w) / 2}" y="${46}" width="${w}" height="${h}" `)
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" ${FONT}>
+  <text x="${W / 2}" y="26" text-anchor="middle" font-size="13" font-weight="600" letter-spacing="1.5" fill="${t.muted}">DOMAIN SPONSOR</text>
+  <title>${esc(d.name)}</title>
+  ${logo.trim()}
 </svg>
 `
 }
@@ -100,5 +124,6 @@ const peopleImgs = await Promise.all(people.map((p) => avatar(p.login, 160)))
 for (const [name, t] of Object.entries(THEMES)) {
   writeFileSync(join(OUT, `company-${name}.svg`), companySvg(COMPANIES[0], companyImgs[0], t))
   writeFileSync(join(OUT, `sponsors-${name}.svg`), peopleSvg(people, peopleImgs, t))
+  writeFileSync(join(OUT, `domain-${name}.svg`), domainSvg(DOMAIN, name, t))
 }
 console.log(`sponsors: ${COMPANIES.length} company, ${people.length} individual -> ${OUT}`)

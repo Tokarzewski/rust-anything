@@ -2,7 +2,8 @@
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    BindingPattern, Declaration, Expression, FormalParameters, Statement, TSTypeAnnotation,
+    BindingPattern, Declaration, ExportDefaultDeclarationKind, Expression, FormalParameters,
+    Statement, TSTypeAnnotation, UnaryOperator,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
@@ -49,6 +50,20 @@ pub struct ExportedFn {
     /// Why the function must stay in its language, found by the language plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocker: Option<String>,
+    /// Functions the body calls, as the language plugin names them: `name`, or `Owner.name`
+    /// through a class (`Config.instance`). `bridge` follows them to the unit's other functions.
+    #[serde(skip)]
+    pub calls: Vec<String>,
+    /// Parameters the body changes in place (TS/JS and Python): the port takes them by `&mut`
+    /// and `record` keeps their value after the call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mutates: Vec<String>,
+    /// The body writes to standard output: the port takes `stdout: &mut String` and `record`
+    /// keeps what was printed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prints: bool,
+    #[serde(skip)]
+    pub warnings: Vec<String>,
     /// The exact source return type (C: `unsigned long`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_return: Option<String>,
@@ -126,6 +141,9 @@ pub fn exported_classes(path: &str, source: &str) -> Vec<ExportedClass> {
                     match m.kind {
                         MethodDefinitionKind::Constructor => {
                             constructor = params_of(&m.value.params);
+                            if m.value.params.rest.is_some() {
+                                blockers.push("the constructor takes a rest parameter".into());
+                            }
                             // `constructor(public data)`: a parameter property is a public field.
                             if m.value.params.items.iter().any(|p| {
                                 matches!(p.accessibility, Some(TSAccessibility::Public))
@@ -147,16 +165,29 @@ pub fn exported_classes(path: &str, source: &str) -> Vec<ExportedClass> {
                                 continue;
                             };
                             let f = &m.value;
+                            let params = params_of(&f.params);
+                            // A rest parameter is not part of the bridged signature: keep the class.
+                            if f.params.rest.is_some() {
+                                blockers.push(format!("method `{name}` takes a rest parameter"));
+                            }
+                            // Printing or changing an argument is not seen by the recording (a
+                            // method that returns nothing is seen through the calls after it).
+                            let blocker = crate::lang::effects::reason(
+                                crate::lang::Lang::Ts,
+                                &params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+                                &text(m.span),
+                            );
                             methods.push(ExportedFn {
                                 name,
                                 file: path.to_string(),
                                 line: line(m.span.start),
-                                params: params_of(&f.params),
+                                params,
                                 returns: annotation(f.return_type.as_deref()),
                                 is_async: f.r#async,
                                 is_generator: f.generator,
                                 type_params: Vec::new(),
                                 uses_instanceof: uses_instanceof(&text(m.span)),
+                                blocker,
                                 ..Default::default()
                             });
                         }
@@ -208,6 +239,76 @@ pub fn exported_classes(path: &str, source: &str) -> Vec<ExportedClass> {
 }
 
 /// Top-level `export function f()` and `export const f = () => ...` declarations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReExport {
+    All(String),
+    Named(String, Vec<(String, String)>),
+}
+
+pub fn reexports(path: &str, source: &str) -> Vec<ReExport> {
+    use oxc_ast::ast::ImportDeclarationSpecifier;
+    let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
+    let allocator = Allocator::default();
+    let ret = Parser::new(&allocator, source, source_type).parse();
+    let mut imported = std::collections::BTreeMap::new();
+    let mut out = Vec::new();
+    for statement in &ret.program.body {
+        match statement {
+            Statement::ImportDeclaration(import) if !import.import_kind.is_type() => {
+                for spec in import.specifiers.iter().flatten() {
+                    let (local, name) = match spec {
+                        ImportDeclarationSpecifier::ImportSpecifier(s)
+                            if !s.import_kind.is_type() =>
+                        {
+                            (s.local.name.to_string(), s.imported.name().to_string())
+                        }
+                        ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
+                            (s.local.name.to_string(), "default".to_string())
+                        }
+                        _ => continue,
+                    };
+                    imported.insert(local, (import.source.value.display().to_string(), name));
+                }
+            }
+            Statement::ExportAllDeclaration(export)
+                if export.exported.is_none() && !export.export_kind.is_type() =>
+            {
+                out.push(ReExport::All(export.source.value.display().to_string()));
+            }
+            Statement::ExportFromDeclaration(export) if !export.export_kind.is_type() => {
+                let names: Vec<(String, String)> = export
+                    .specifiers
+                    .iter()
+                    .filter(|s| !s.export_kind.is_type())
+                    .map(|s| (s.local.name().to_string(), s.exported.name().to_string()))
+                    .collect();
+                if !names.is_empty() {
+                    out.push(ReExport::Named(
+                        export.source.value.display().to_string(),
+                        names,
+                    ));
+                }
+            }
+            Statement::ExportNamedDeclaration(export) if !export.export_kind.is_type() => {
+                for s in export
+                    .specifiers
+                    .iter()
+                    .filter(|s| !s.export_kind.is_type())
+                {
+                    if let Some((from, name)) = imported.get(s.local.name().as_str()) {
+                        out.push(ReExport::Named(
+                            from.clone(),
+                            vec![(name.clone(), s.exported.name().to_string())],
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 pub fn exported_functions(path: &str, source: &str) -> Vec<ExportedFn> {
     functions(path, source, false)
 }
@@ -243,6 +344,14 @@ fn functions(path: &str, source: &str, declarations: bool) -> Vec<ExportedFn> {
                         // `namespaced = true`: the type comes from the default value.
                         (None, None, Some(Expression::BooleanLiteral(_))) => "boolean".into(),
                         (None, None, Some(Expression::NumericLiteral(_))) => "number".into(),
+                        (None, None, Some(Expression::UnaryExpression(u)))
+                            if matches!(
+                                u.operator,
+                                UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus
+                            ) && matches!(u.argument, Expression::NumericLiteral(_)) =>
+                        {
+                            "number".into()
+                        }
                         (
                             None,
                             None,
@@ -286,57 +395,113 @@ fn functions(path: &str, source: &str, declarations: bool) -> Vec<ExportedFn> {
     };
 
     let function_entry = |f: &oxc_ast::ast::Function, doc: &JsDoc, exported: Option<String>| {
-        let id = f.id.as_ref()?;
+        let name = match (&exported, f.id.as_ref()) {
+            (Some(e), _) => e.clone(),
+            (None, Some(id)) => id.name.as_str().to_string(),
+            (None, None) => return None,
+        };
+        let params = params(&f.params, doc);
+        let code = text(f.span);
+        let returns = inferred_returns(
+            returns_of(f.return_type.as_deref(), doc),
+            &code,
+            f.generator,
+            f.body.is_some(),
+        );
+        let blocker = if f.params.rest.is_some() {
+            Some("takes a rest parameter".to_string())
+        } else if f.body.is_some() {
+            effect_blocker(&params, &code)
+        } else {
+            None
+        };
+        let (mutates, prints) = observed_effects(crate::lang::Lang::Ts, &params, &code);
         Some(ExportedFn {
-            name: exported.unwrap_or_else(|| id.name.as_str().to_string()),
+            mutates,
+            prints,
+            warnings: crate::lang::effects::port_warnings(
+                crate::lang::Lang::Ts,
+                &code,
+                &[],
+                &Default::default(),
+            ),
+            name,
             file: path.to_string(),
             line: line(f.span.start),
-            params: params(&f.params, doc),
-            returns: returns_of(f.return_type.as_deref(), doc),
+            blocker,
+            params,
+            returns,
             is_async: f.r#async,
             is_generator: f.generator,
             type_params: type_params_of(f.type_parameters.as_deref(), &text),
-            uses_instanceof: uses_instanceof(&text(f.span)),
+            uses_instanceof: uses_instanceof(&code),
             ..Default::default()
         })
     };
-    let declarator_entry =
-        |declarator: &oxc_ast::ast::VariableDeclarator, doc: &JsDoc, exported: Option<String>| {
-            let name = binding_name(&declarator.id)?;
+    let expr_entry =
+        |name: String, init: Option<&Expression>, doc: &JsDoc, exported: Option<String>| {
             let type_names =
                 |tp: Option<&oxc_ast::ast::TSTypeParameterDeclaration>| type_params_of(tp, &text);
-            let (fn_params, returns, is_async, is_generator, span, type_params) =
-                match &declarator.init {
-                    Some(Expression::ArrowFunctionExpression(f)) => (
-                        &f.params,
-                        f.return_type.as_deref(),
-                        f.r#async,
-                        false,
-                        f.span,
-                        type_names(f.type_parameters.as_deref()),
-                    ),
-                    Some(Expression::FunctionExpression(f)) => (
-                        &f.params,
-                        f.return_type.as_deref(),
-                        f.r#async,
-                        f.generator,
-                        f.span,
-                        type_names(f.type_parameters.as_deref()),
-                    ),
-                    _ => return None,
-                };
+            let (fn_params, returns, is_async, is_generator, span, type_params) = match init {
+                Some(Expression::ArrowFunctionExpression(f)) => (
+                    &f.params,
+                    f.return_type.as_deref(),
+                    f.r#async,
+                    false,
+                    f.span,
+                    type_names(f.type_parameters.as_deref()),
+                ),
+                Some(Expression::FunctionExpression(f)) => (
+                    &f.params,
+                    f.return_type.as_deref(),
+                    f.r#async,
+                    f.generator,
+                    f.span,
+                    type_names(f.type_parameters.as_deref()),
+                ),
+                _ => return None,
+            };
+            let params = params(fn_params, doc);
+            let code = text(span);
+            let block_body = match init {
+                Some(Expression::ArrowFunctionExpression(f)) => {
+                    matches!(f.body, oxc_ast::ast::ArrowFunctionBody::FunctionBody(_))
+                }
+                _ => true,
+            };
+            let returns =
+                inferred_returns(returns_of(returns, doc), &code, is_generator, block_body);
+            let (mutates, prints) = observed_effects(crate::lang::Lang::Ts, &params, &code);
             Some(ExportedFn {
+                mutates,
+                prints,
+                warnings: crate::lang::effects::port_warnings(
+                    crate::lang::Lang::Ts,
+                    &code,
+                    &[],
+                    &Default::default(),
+                ),
                 name: exported.unwrap_or(name),
                 file: path.to_string(),
                 line: line(span.start),
-                params: params(fn_params, doc),
-                returns: returns_of(returns, doc),
+                blocker: if fn_params.rest.is_some() {
+                    Some("takes a rest parameter".to_string())
+                } else {
+                    effect_blocker(&params, &code)
+                },
+                params,
+                returns,
                 is_async,
                 is_generator,
                 type_params,
-                uses_instanceof: uses_instanceof(&text(span)),
+                uses_instanceof: uses_instanceof(&code),
                 ..Default::default()
             })
+        };
+    let declarator_entry =
+        |declarator: &oxc_ast::ast::VariableDeclarator, doc: &JsDoc, exported: Option<String>| {
+            let name = binding_name(&declarator.id)?;
+            expr_entry(name, declarator.init.as_ref(), doc, exported)
         };
 
     let mut out = Vec::new();
@@ -354,6 +519,22 @@ fn functions(path: &str, source: &str, declarations: bool) -> Vec<ExportedFn> {
                     for declarator in &vars.declarations {
                         out.extend(declarator_entry(declarator, &doc, None));
                     }
+                }
+                _ => {}
+            },
+            Statement::ExportDefaultDeclaration(export) => match &export.declaration {
+                ExportDefaultDeclarationKind::FunctionDeclaration(f)
+                    if f.body.is_some() != declarations =>
+                {
+                    out.extend(function_entry(f, &doc, Some("default".to_string())));
+                }
+                ExportDefaultDeclarationKind::ArrowFunctionExpression(_) if !declarations => {
+                    out.extend(expr_entry(
+                        "default".into(),
+                        export.declaration.as_expression(),
+                        &doc,
+                        Some("default".into()),
+                    ));
                 }
                 _ => {}
             },
@@ -399,30 +580,37 @@ fn functions(path: &str, source: &str, declarations: bool) -> Vec<ExportedFn> {
     out
 }
 
+fn is_module_exports(e: &Expression) -> bool {
+    matches!(e, Expression::StaticMemberExpression(m)
+        if m.property.name == "exports"
+            && matches!(&m.object, Expression::Identifier(o) if o.name == "module"))
+}
+
+/// What a CommonJS assignment targets: `Some(None)` for `module.exports = ...`,
+/// `Some(Some(name))` for `exports.name = ...`, `None` when it is not one.
+fn commonjs_target(left: &oxc_ast::ast::AssignmentTarget) -> Option<Option<String>> {
+    let oxc_ast::ast::AssignmentTarget::StaticMemberExpression(m) = left else {
+        return None;
+    };
+    if m.property.name == "exports"
+        && matches!(&m.object, Expression::Identifier(o) if o.name == "module")
+    {
+        Some(None)
+    } else if is_module_exports(&m.object)
+        || matches!(&m.object, Expression::Identifier(o) if o.name == "exports")
+    {
+        Some(Some(m.property.name.to_string()))
+    } else {
+        None
+    }
+}
+
 fn commonjs_exports(expression: &Expression) -> Vec<(String, String)> {
     let Expression::AssignmentExpression(assign) = expression else {
         return Vec::new();
     };
-    let is_module_exports = |e: &Expression| {
-        matches!(e, Expression::StaticMemberExpression(m)
-            if m.property.name == "exports"
-                && matches!(&m.object, Expression::Identifier(o) if o.name == "module"))
-    };
-    let target = match &assign.left {
-        oxc_ast::ast::AssignmentTarget::StaticMemberExpression(m) => {
-            if m.property.name == "exports"
-                && matches!(&m.object, Expression::Identifier(o) if o.name == "module")
-            {
-                None
-            } else if is_module_exports(&m.object)
-                || matches!(&m.object, Expression::Identifier(o) if o.name == "exports")
-            {
-                Some(m.property.name.to_string())
-            } else {
-                return Vec::new();
-            }
-        }
-        _ => return Vec::new(),
+    let Some(target) = commonjs_target(&assign.left) else {
+        return Vec::new();
     };
     match (target, &assign.right) {
         (Some(exported), Expression::Identifier(local)) => {
@@ -472,6 +660,117 @@ fn type_params_of(
             .collect()
     })
     .unwrap_or_default()
+}
+
+/// The return type of a function with no annotation: `void` when its block body never returns a
+/// value, so `bridge` keeps it (the recording only compares return values).
+fn inferred_returns(returns: String, code: &str, generator: bool, block_body: bool) -> String {
+    if returns == "unknown"
+        && block_body
+        && !generator
+        && !crate::lang::effects::has_value_return(crate::lang::Lang::Ts, code)
+    {
+        "void".into()
+    } else {
+        returns
+    }
+}
+
+/// Why a function cannot be checked by its return value even though it returns one: it prints,
+/// or changes an argument in place.
+fn effect_blocker(params: &[Param], code: &str) -> Option<String> {
+    let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    // An untyped parameter that the body calls is a function.
+    let untyped: Vec<&str> = params
+        .iter()
+        .filter(|p| p.ts_type == "unknown" && !p.rest)
+        .map(|p| p.name.as_str())
+        .collect();
+    crate::lang::effects::called_param(crate::lang::Lang::Ts, &untyped, code)
+        .or_else(|| crate::lang::effects::function_reason(crate::lang::Lang::Ts, &names, code))
+}
+
+/// The effects `record` sees in a top-level function: what it changes in place and whether it
+/// prints. Only parameters that can change in place count (a string or a number cannot).
+pub fn observed_effects(
+    lang: crate::lang::Lang,
+    params: &[Param],
+    code: &str,
+) -> (Vec<String>, bool) {
+    let names: Vec<&str> = params
+        .iter()
+        .filter(|p| {
+            // A Ruby string changes in place (`s << "!"`); in the others it is a value.
+            let value = if lang == crate::lang::Lang::Ruby {
+                matches!(p.ts_type.as_str(), "number" | "boolean")
+            } else if lang == crate::lang::Lang::Csharp {
+                // Arrays and collections change under the caller; a string, a number and a struct
+                // do not.
+                !p.native_type.as_deref().is_some_and(|t| {
+                    t.ends_with("[]")
+                        || [
+                            "List",
+                            "IList",
+                            "ICollection",
+                            "Dictionary",
+                            "IDictionary",
+                            "HashSet",
+                            "ISet",
+                            "Queue",
+                            "Stack",
+                            "LinkedList",
+                            "SortedDictionary",
+                            "SortedList",
+                            "SortedSet",
+                        ]
+                        .iter()
+                        .any(|c| t.split('<').next() == Some(*c))
+                })
+            } else if matches!(lang, crate::lang::Lang::Java | crate::lang::Lang::Kotlin) {
+                // Arrays and collections change under the caller; a String, a boxed number and
+                // a primitive do not.
+                !p.native_type.as_deref().is_some_and(|t| {
+                    t.ends_with("[]")
+                        || [
+                            "List",
+                            "ArrayList",
+                            "LinkedList",
+                            "Map",
+                            "HashMap",
+                            "TreeMap",
+                            "LinkedHashMap",
+                            "Set",
+                            "HashSet",
+                            "TreeSet",
+                            "LinkedHashSet",
+                            "Collection",
+                            "Deque",
+                            "ArrayDeque",
+                            "Queue",
+                            "SortedMap",
+                            "SortedSet",
+                        ]
+                        .iter()
+                        .any(|c| t.split('<').next() == Some(*c))
+                })
+            } else if lang == crate::lang::Lang::Go {
+                // A slice's elements and a map change under the caller; an array, a struct and a
+                // scalar are copies.
+                !p.native_type
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("[]") || t.starts_with("map["))
+            } else {
+                matches!(
+                    p.ts_type.as_str(),
+                    "string" | "number" | "boolean" | "bigint"
+                )
+            };
+            !value
+        })
+        .map(|p| p.name.as_str())
+        .collect();
+    let seen = crate::lang::effects::observed(lang, &names, code);
+    (seen.mutates, seen.prints)
 }
 
 fn uses_instanceof(code: &str) -> bool {
@@ -551,6 +850,7 @@ mod tests {
         assert_eq!(found[0].returns, "number");
         assert_eq!(found[1].line, 2);
         assert!(found[1].params[1].rest);
+        assert_eq!(found[1].blocker.as_deref(), Some("takes a rest parameter"));
         assert!(found[2].is_async && found[2].params[0].optional);
         assert_eq!(
             (
@@ -559,7 +859,101 @@ mod tests {
             ),
             ("boolean", true)
         );
-        assert_eq!(found[2].returns, "unknown");
+        // No annotation and no `return x`: it returns nothing, which `bridge` keeps in JS.
+        assert_eq!(found[2].returns, "void");
+    }
+
+    #[test]
+    fn a_function_that_changes_an_argument_or_prints_is_observed_and_one_that_does_nothing_is_not()
+    {
+        let found = exported_functions(
+            "e.ts",
+            "export function fill(o: {n: number}) { o.n = 99 }\n\
+             export function mutate(a: number[]): number { a.push(1); return a.length }\n\
+             export function log(s: string): string { console.log(s); return s }\n\
+             export const quiet = (s: string) => { void s }\n\
+             export const arrow = (s: string) => s.length\n\
+             export function pure(a: number[]): number[] { const b = [...a]; b.sort(); return b }\n",
+        );
+        let by = |n: &str| found.iter().find(|f| f.name == n).unwrap();
+        assert_eq!(by("fill").returns, "void");
+        // Seen by `record` (the arguments after the call, standard output): not a blocker.
+        assert_eq!(by("mutate").blocker, None);
+        assert_eq!(by("mutate").mutates, ["a"]);
+        assert_eq!(by("log").blocker, None);
+        assert!(by("log").prints);
+        assert_eq!(by("fill").mutates, ["o"]);
+        assert_eq!(by("pure").mutates, Vec::<String>::new());
+        assert_eq!(by("quiet").returns, "void");
+        assert_eq!(by("arrow").returns, "unknown");
+        assert_eq!(by("pure").blocker, None);
+    }
+
+    #[test]
+    fn reads_each_form_of_export_default_as_default() {
+        let named = exported_functions(
+            "a.ts",
+            "export default function slugify(s: string): string { return s }\n",
+        );
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].name, "default");
+        assert_eq!(named[0].returns, "string");
+        let anonymous = exported_functions(
+            "b.ts",
+            "export default function (n: number): number { return n }\n",
+        );
+        assert_eq!(anonymous[0].name, "default");
+        let arrow = exported_functions(
+            "c.ts",
+            "export default (s: string): number => s.length\nexport function other(): void {}\n",
+        );
+        let names: Vec<_> = arrow.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["default", "other"]);
+    }
+
+    #[test]
+    fn an_export_default_overload_is_declared_once() {
+        let declared = declared_functions(
+            "d.ts",
+            "export default function f(a: string): string;\nexport default function f(a: number): number;\nexport default function f(a: any): any { return a }\n",
+        );
+        assert_eq!(declared.len(), 2);
+    }
+
+    #[test]
+    fn an_arrow_parameter_default_does_not_decide_the_body() {
+        let found = exported_functions(
+            "d.ts",
+            "export const expr = (s: string, g = () => {}) => s.length\n\
+             export const block = (s: string, g = (x: number) => x) => { g(1) }\n",
+        );
+        let by = |n: &str| found.iter().find(|f| f.name == n).unwrap();
+        assert_eq!(by("expr").returns, "unknown");
+        assert_eq!(by("block").returns, "void");
+    }
+
+    #[test]
+    fn a_class_with_a_rest_parameter_or_a_mutating_method_is_kept() {
+        let classes = exported_classes(
+            "c.ts",
+            "export class Joiner { constructor(sep: string, ...parts: string[]) {} add(x: string, ...more: string[]): string { return x } }\n\
+             export class Sorter { run(a: number[]): number { a.sort(); return a[0] } }\n\
+             export class Ok { run(a: number[]): number { return a.length } }\n",
+        );
+        let by = |n: &str| classes.iter().find(|c| c.name == n).unwrap();
+        assert!(
+            by("Joiner")
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("rest parameter")
+        );
+        assert!(
+            crate::bridge::class_reason(by("Sorter"), &[], true)
+                .unwrap()
+                .contains("mutates")
+        );
+        assert_eq!(crate::bridge::class_reason(by("Ok"), &[], true), None);
     }
 
     #[test]
@@ -571,7 +965,8 @@ mod tests {
              /** @param {...string} parts */\n\
              export const join = (...parts) => parts.join('')\n\
              /** @param {function(string): number} f */\n\
-             export function apply(f, n = 1) {}\n",
+             export function apply(f, n = 1) {}\n\
+             export function step(n = -1, delta = -0.5, bias = +2) { return n + delta + bias }\n",
         );
         let types = |i: usize| -> Vec<(&str, bool)> {
             found[i]
@@ -585,6 +980,10 @@ mod tests {
         assert_eq!(types(1), [("(string)[]", true)]);
         assert_eq!(found[1].returns, "unknown");
         assert_eq!(types(2), [("unknown", false), ("number", true)]);
+        assert_eq!(
+            types(3),
+            [("number", true), ("number", true), ("number", true)]
+        );
     }
 
     #[test]
@@ -646,6 +1045,27 @@ mod tests {
     }
 
     #[test]
+    fn reads_reexports_and_imported_names_exported_again() {
+        let found = reexports(
+            "index.ts",
+            "import { a as b } from './a'\nimport type { T } from './t'\nexport * from './all'\n\
+             export * as ns from './ns'\nexport { x, y as z } from './xy'\n\
+             export type { U } from './u'\nexport { b, T }\n",
+        );
+        assert_eq!(
+            found,
+            [
+                ReExport::All("./all".into()),
+                ReExport::Named(
+                    "./xy".into(),
+                    vec![("x".into(), "x".into()), ("y".into(), "z".into())]
+                ),
+                ReExport::Named("./a".into(), vec![("a".into(), "b".into())]),
+            ]
+        );
+    }
+
+    #[test]
     fn reads_export_lists() {
         let found = exported_functions(
             "a.js",
@@ -680,5 +1100,30 @@ mod tests {
         let exported = exported_functions("b.js", "function f(a) {}\nexports.f = f;\n");
         assert_eq!(exported.len(), 1);
         assert!(exported_functions("c.js", "function f() {}\nfoo.exports = { f };\n").is_empty());
+    }
+
+    #[test]
+    fn process_emit_warning_is_ported_with_a_warning() {
+        let found = exported_functions(
+            "a.ts",
+            "export function deprecatedSum(a: number, b: number): number {\n\
+               process.emitWarning('old', 'DeprecationWarning');\n  return a + b;\n}\n\
+             export const warnsLoudly = (n: number): number => {\n\
+               process.emitWarning('x');\n  console.warn(n);\n  return n;\n};\n\
+             export const plain = (n: number): number => n;\n",
+        );
+        let get = |name: &str| found.iter().find(|f| f.name == name).unwrap();
+        assert_eq!(get("deprecatedSum").blocker, None);
+        assert_eq!(
+            get("deprecatedSum").warnings,
+            [crate::lang::effects::NODE_EMITS_WARNING]
+        );
+        assert!(
+            get("warnsLoudly")
+                .blocker
+                .as_deref()
+                .is_some_and(|b| b.starts_with("prints (`console.warn`)"))
+        );
+        assert!(get("plain").warnings.is_empty());
     }
 }
