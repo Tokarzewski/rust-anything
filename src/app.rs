@@ -777,7 +777,7 @@ fn run_in(
         if start.elapsed() > timeout || crate::mcp::cancelled() {
             #[cfg(unix)]
             {
-                let _ = Command::new("/bin/kill")
+                let _ = Command::new("kill")
                     .args(["-KILL", "--", &format!("-{}", child.id())])
                     .stderr(Stdio::null())
                     .status();
@@ -6501,7 +6501,7 @@ mod tests {
         .unwrap();
         let recorded = record(&RecordOptions {
             repo: &repo,
-            run: &["/bin/echo".into()],
+            run: &["echo".into()],
             inputs: Some(&inputs),
             normalize: &[],
             name: None,
