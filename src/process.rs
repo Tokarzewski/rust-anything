@@ -513,7 +513,7 @@ fn kill(child: &mut Child) {
 /// the process `pgid` and its descendants.
 pub(crate) fn kill_group(pgid: u32) {
     #[cfg(unix)]
-    let _ = Command::new("/bin/kill")
+    let _ = Command::new("kill")
         .args(["-KILL", "--", &format!("-{pgid}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

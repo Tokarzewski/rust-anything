@@ -3918,7 +3918,7 @@ pub(crate) fn record_cases(
             if expired {
                 #[cfg(unix)]
                 {
-                    let _ = Command::new("/bin/kill")
+                    let _ = Command::new("kill")
                         .args(["-KILL", "--", &format!("-{}", child.id())])
                         .stderr(Stdio::null())
                         .status();

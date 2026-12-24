@@ -485,7 +485,7 @@ fn run_cases(exe: &Path, cases: &[Value], what: &str, sandbox: Option<&Path>) ->
             if timed_out {
                 #[cfg(unix)]
                 {
-                    let _ = Command::new("/bin/kill")
+                    let _ = Command::new("kill")
                         .args(["-KILL", "--", &format!("-{}", child.id())])
                         .stderr(Stdio::null())
                         .status();
